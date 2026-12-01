@@ -241,8 +241,11 @@ function showPopupAt(x: number, y: number, text: string) {
   log('sau show: visible=', win.isVisible(), 'bounds=', JSON.stringify(win.getBounds()))
 }
 
-function hidePopup() {
-  if (popupWin && !popupWin.isDestroyed() && popupWin.isVisible()) popupWin.hide()
+// Trả về true nếu popup đang hiện và vừa được ẩn
+function hidePopup(): boolean {
+  if (!popupWin || popupWin.isDestroyed() || !popupWin.isVisible()) return false
+  popupWin.hide()
+  return true
 }
 
 async function handleSelectionGesture(src: string) {
@@ -361,8 +364,21 @@ export function initGlobalTranslate(opts: {
     return true
   })
 
-  ipcMain.handle('desktop-translate:close', () => {
-    hidePopup()
+  // Trả về popup CÓ đang mở không (thẻ Nhắc chép câu dùng để biết Esc nên đóng
+  // popup hay đóng thẻ)
+  ipcMain.handle('desktop-translate:close', () => hidePopup())
+
+  // Cửa sổ riêng của EngMaster (thẻ "Nhắc chép câu") báo chữ vừa bôi -> hiện popup
+  // dịch ngay tại con trỏ. Cửa sổ đó không có popup bôi chữ như cửa sổ chính, nên
+  // ở phạm vi "chỉ trong EngMaster" (hook chuột tắt) trước đây bôi chữ không dịch.
+  // Hook đang chạy thì chính nó đã bắt cú bôi này — nhận thêm ở đây là hiện hai lần.
+  ipcMain.handle('desktop-translate:show-text', (_e, text: unknown) => {
+    if (!enabled || hookStarted || typeof text !== 'string') return false
+    const t = text.trim()
+    if (!looksTranslatable(t)) return false
+    const p = screen.getCursorScreenPoint()
+    log('hiện popup (bôi chữ trong cửa sổ EngMaster):', t)
+    showPopupAt(p.x, p.y, t)
     return true
   })
 

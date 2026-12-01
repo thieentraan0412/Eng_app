@@ -104,6 +104,7 @@ export interface EngMasterApi {
   setDesktopHover: (interactive: boolean) => Promise<boolean>
   saveDesktopTranslate: (entry: SaveEntry, deckId?: string) => Promise<boolean>
   closeDesktopTranslate: () => Promise<boolean>
+  showDesktopTranslateText: (text: string) => Promise<boolean>
 
   // Nhắc chép câu (cửa sổ câu lớn nổi trên mọi ứng dụng)
   setSentenceReminder: (opts: {

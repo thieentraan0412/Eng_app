@@ -5,6 +5,7 @@ import { gradeSentence, type GradeResult } from '../services/sentencecheck'
 import { speak } from '../services/tts'
 import { loadRate } from '../services/dictation'
 import { formatDuration } from '../services/sentenceReminder'
+import { readSelectedText } from '../services/selection'
 import type { SentenceReminderContent, SentenceReminderProgress } from '../vite-env'
 import '../styles/sentencereminder.css'
 
@@ -31,6 +32,14 @@ export default function SentenceReminderWindow() {
   const heldRef = useRef(false)
   const saveTimer = useRef(0)
   const closeTimer = useRef(0)
+  // Popup dịch do thẻ này mở (bôi chữ ở phạm vi "chỉ trong EngMaster")
+  const translateShown = useRef(false)
+
+  const hideTranslate = () => {
+    if (!translateShown.current) return
+    translateShown.current = false
+    void window.api.closeDesktopTranslate()
+  }
 
   const send = (sentenceId: string, record: SentenceReminderProgress) => {
     window.clearTimeout(saveTimer.current)
@@ -57,6 +66,7 @@ export default function SentenceReminderWindow() {
   const close = () => {
     window.clearTimeout(closeTimer.current)
     flush()
+    hideTranslate()
     void window.api.dismissSentenceReminder()
   }
 
@@ -71,6 +81,7 @@ export default function SentenceReminderWindow() {
   useEffect(() => {
     const apply = (next: SentenceReminderContent | null) => {
       flush()
+      hideTranslate()
       window.clearTimeout(closeTimer.current)
       // Cửa sổ này sống suốt phiên -> đọc lại chủ đề mỗi lần hiện câu
       const theme = localStorage.getItem('theme')
@@ -87,13 +98,40 @@ export default function SentenceReminderWindow() {
     const off = window.api.onSentenceReminderContent(apply)
     void window.api.getSentenceReminderContent().then((c) => c && apply(c))
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && latest.current.content) close()
+      if (e.key !== 'Escape' || !latest.current.content) return
+      // Đang mở popup dịch -> Esc đóng popup trước; popup đã tự đóng (nút ×, Lưu) thì đóng thẻ
+      if (translateShown.current) {
+        translateShown.current = false
+        void window.api.closeDesktopTranslate().then((wasOpen) => {
+          if (!wasOpen) close()
+        })
+        return
+      }
+      close()
     }
+    // Dịch khi bôi chữ: cửa sổ này không có popup bôi chữ như cửa sổ chính, nên báo
+    // chữ vừa bôi cho main mở popup dịch tại con trỏ. Main tự bỏ qua khi công tắc tắt
+    // hoặc khi hook chuột toàn cục đang chạy (phạm vi "toàn bộ máy" đã tự bắt được).
+    const onMouseUp = () => {
+      // Không cắt ngắn: đoạn quá dài (> 200 ký tự) main bỏ qua, như popup trong app
+      const text = readSelectedText()
+      if (!text) return
+      void window.api.showDesktopTranslateText(text).then((shown) => {
+        if (shown) translateShown.current = true
+      })
+    }
+    // Nhấn chuột trong thẻ (ra ngoài popup) -> đóng popup, như hook chuột vẫn làm
+    const onMouseDown = () => hideTranslate()
     window.addEventListener('keydown', onKey)
+    document.addEventListener('mouseup', onMouseUp)
+    document.addEventListener('mousedown', onMouseDown)
     return () => {
       off()
       window.removeEventListener('keydown', onKey)
+      document.removeEventListener('mouseup', onMouseUp)
+      document.removeEventListener('mousedown', onMouseDown)
       flush()
+      hideTranslate()
     }
     // Chỉ gắn một lần; các hàm bên trong đọc trạng thái qua ref.
     // eslint-disable-next-line react-hooks/exhaustive-deps

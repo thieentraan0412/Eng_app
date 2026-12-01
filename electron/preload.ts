@@ -139,7 +139,12 @@ contextBridge.exposeInMainWorld('api', {
   // (Cửa sổ popup) Lưu từ (kèm bộ từ đã chọn) / đóng popup
   saveDesktopTranslate: (entry: SaveEntry, deckId?: string): Promise<boolean> =>
     ipcRenderer.invoke('desktop-translate:save', { entry, deckId }),
+  // Đóng popup; trả về true nếu popup đang mở
   closeDesktopTranslate: (): Promise<boolean> => ipcRenderer.invoke('desktop-translate:close'),
+  // (Thẻ Nhắc chép câu) Báo chữ vừa bôi -> main hiện popup dịch tại con trỏ khi hook
+  // chuột toàn cục không chạy (phạm vi "chỉ trong EngMaster"). true = đã hiện popup.
+  showDesktopTranslateText: (text: string): Promise<boolean> =>
+    ipcRenderer.invoke('desktop-translate:show-text', text),
 
   // ----- Nhắc chép câu: thẻ luyện câu nổi trên mọi ứng dụng -----
   // (Cửa sổ chính) Bật/tắt + thời lượng chờ/hiện mỗi lượt
