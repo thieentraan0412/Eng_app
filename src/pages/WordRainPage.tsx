@@ -101,6 +101,23 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
 
   useEffect(() => saveSetup(setup), [setup])
 
+  // Kỷ lục cloud của đúng lựa chọn đang xem (máy mới / lượt cũ ngoài 6 lượt gần nhất vẫn thấy kỷ lục)
+  useEffect(() => {
+    if (cloudMissing || !setup.deckId) return
+    let alive = true
+    const k = bestKey(setup.mode, sourceKeyOf(setup), setup.speed, setup.lives)
+    CloudApi.bestTypingScore('rain', setup.mode, sourceKeyOf(setup), setup.speed, setup.lives)
+      .then((v) => {
+        if (alive && v) setBests((prev) => ((prev[k] ?? 0) >= v ? prev : { ...prev, [k]: v }))
+      })
+      .catch(() => {
+        /* chưa có bảng / mạng lỗi -> giữ kỷ lục trên máy */
+      })
+    return () => {
+      alive = false
+    }
+  }, [setup.deckId, setup.mode, setup.speed, setup.lives, cloudMissing])
+
   const best = bests[bestKey(setup.mode, sourceKeyOf(setup), setup.speed, setup.lives)] ?? 0
   const sourceLabel = decks?.find((d) => d.deck_id === setup.deckId)?.name ?? 'Bộ từ vựng'
 
@@ -155,8 +172,10 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
     setIsRecord(record)
     // Lượt "Ôn các từ bị lỡ" không tính kỷ lục chung
     if (launch.kind !== 'missed') {
-      saveBest(bestKey(launch.cfg.mode, launch.sourceKey, launch.speed, launch.cfg.lives), sum.score)
-      setBests(loadBests())
+      const k = bestKey(launch.cfg.mode, launch.sourceKey, launch.speed, launch.cfg.lives)
+      saveBest(k, sum.score)
+      // Gộp vào bảng đang có — nạp lại từ máy (loadBests) sẽ làm mất kỷ lục cloud đã gộp
+      setBests((prev) => ({ ...prev, [k]: Math.max(prev[k] ?? 0, sum.score) }))
     }
     // Lưu lên cloud khi đã thật sự chơi (≥ 1 từ hoặc ≥ 15 giây)
     if (sum.words < 1 && sum.durationMs < 15000) return

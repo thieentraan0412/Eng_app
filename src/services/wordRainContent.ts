@@ -81,7 +81,27 @@ export function entriesFromCards(cards: Card[], mode: 'word' | 'meaning', narrow
     seen.add(e.key)
     out.push(e)
   }
+  if (mode === 'meaning') linkSynonyms(out)
   return out
+}
+
+/**
+ * Kiểu "Nhìn nghĩa": các thẻ trùng nghĩa (big / large = "lớn") hiện cùng một chữ trên màn,
+ * nên mỗi mục nhận thêm `alts` = chữ của các mục còn lại — gõ từ nào trong nhóm cũng đúng.
+ */
+function linkSynonyms(entries: RainEntry[]): void {
+  const groups = new Map<string, RainEntry[]>()
+  for (const e of entries) {
+    if (!e.meaning) continue
+    const k = e.meaning.toLowerCase()
+    const g = groups.get(k)
+    if (g) g.push(e)
+    else groups.set(k, [e])
+  }
+  for (const g of groups.values()) {
+    if (g.length < 2) continue
+    for (const e of g) e.alts = g.filter((o) => o !== e).map((o) => o.text)
+  }
 }
 
 export interface MaskCell {

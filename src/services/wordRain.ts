@@ -16,7 +16,34 @@ export interface RainEntry {
   text: string
   /** Nghĩa tiếng Việt (từ thẻ từ vựng) */
   meaning?: string
+  /**
+   * Kiểu "Nhìn nghĩa": chữ hiển thị của các từ khác CÙNG NGHĨA trong bộ (big / large = "lớn") —
+   * gõ từ nào trong số đó cũng tính đúng.
+   */
+  alts?: string[]
   cardId?: string
+}
+
+/** Mọi khoá gõ được của một mục: khoá chính trước, rồi các từ đồng nghĩa. */
+export function keysOf(e: RainEntry): string[] {
+  return e.alts?.length ? [e.key, ...e.alts.map((a) => a.toLowerCase())] : [e.key]
+}
+
+/** Khoá của mục khớp phần đã gõ (ưu tiên khoá chính); null = không khoá nào khớp. */
+export function matchKey(e: RainEntry, buf: string): string | null {
+  if (e.key.startsWith(buf)) return e.key
+  if (!e.alts) return null
+  for (const a of e.alts) {
+    const k = a.toLowerCase()
+    if (k.startsWith(buf)) return k
+  }
+  return null
+}
+
+/** Chữ hiển thị ứng với một khoá của mục (khoá chính hoặc một từ đồng nghĩa). */
+export function textOfKey(e: RainEntry, k: string): string {
+  if (k === e.key) return e.text
+  return e.alts?.find((a) => a.toLowerCase() === k) ?? e.text
 }
 
 export interface RainItem {
@@ -71,7 +98,8 @@ export interface RainState {
 
 export type RainEvent =
   | { t: 'spawn'; item: RainItem }
-  | { t: 'hit'; item: RainItem; points: number }
+  /** text = chữ người chơi đã gõ (có thể là từ đồng nghĩa, khác item.entry.text) */
+  | { t: 'hit'; item: RainItem; points: number; text: string }
   | { t: 'miss'; item: RainItem }
   | { t: 'bad' }
   | { t: 'level'; level: number }
@@ -186,7 +214,7 @@ export function quitRain(s: RainState): void {
 /** Các từ đang rơi khớp phần đã gõ (để tô sáng). */
 export function candidatesOf(s: RainState): RainItem[] {
   if (!s.buffer) return []
-  return s.items.filter((it) => it.entry.key.startsWith(s.buffer))
+  return s.items.filter((it) => matchKey(it.entry, s.buffer) !== null)
 }
 
 /** Mục tiêu chính: ứng viên ở thấp nhất (gần đáy nhất). */
@@ -210,12 +238,12 @@ export function focusOf(s: RainState): RainItem | null {
 
 // Hai khoá "đụng nhau" khi một khoá là phần đầu của khoá kia (car / card) —
 // không thả cùng lúc để gõ xong một từ không bao giờ trúng nhầm từ khác.
+// So mọi khoá (kể cả từ đồng nghĩa): "large" của mục này không được rơi cùng "larger".
 function clashes(entry: RainEntry, items: RainItem[], mode: RainMode): boolean {
+  const mine = keysOf(entry)
   for (const it of items) {
-    const a = entry.key
-    const b = it.entry.key
-    if (a.startsWith(b) || b.startsWith(a)) return true
     if (mode === 'meaning' && entry.meaning && entry.meaning === it.entry.meaning) return true
+    for (const b of keysOf(it.entry)) for (const a of mine) if (a.startsWith(b) || b.startsWith(a)) return true
   }
   return false
 }
@@ -301,7 +329,7 @@ export function stepRain(s: RainState, dtMs: number, cfg: RainConfig, rng: Rng =
     events.push({ t: 'miss', item: it })
   }
   // Phần đã gõ không còn khớp từ nào (vì từ đó vừa rơi mất) -> xoá, không phạt
-  if (s.buffer && !s.items.some((it) => it.entry.key.startsWith(s.buffer))) s.buffer = ''
+  if (s.buffer && !s.items.some((it) => matchKey(it.entry, s.buffer) !== null)) s.buffer = ''
 
   if (s.lives <= 0) {
     s.phase = 'over'
@@ -342,27 +370,31 @@ export function typeChar(s: RainState, c: string, cfg: RainConfig): { kind: 'ski
   if (s.phase !== 'playing') return { kind: 'skip', events }
   if (c === ' ' && !s.buffer) return { kind: 'skip', events }
   const next = s.buffer + c
-  const hit = s.items.find((it) => it.entry.key === next)
+  const hit = s.items.find((it) => keysOf(it.entry).includes(next))
   if (hit) {
     s.okKeys++
     s.items = s.items.filter((it) => it !== hit)
     s.buffer = ''
     s.combo++
     s.maxCombo = Math.max(s.maxCombo, s.combo)
-    const letters = hit.entry.key.replace(/ /g, '').length
+    // Điểm / WPM tính theo chữ ĐÃ GÕ (có thể là từ đồng nghĩa, dài ngắn khác từ chính)
+    const letters = next.replace(/ /g, '').length
     const points = Math.round((10 * letters + 5 * (s.level - 1)) * comboMult(s.combo))
     s.score += points
     s.cleared++
-    s.typedChars += hit.entry.key.length
-    s.lastHit = hit.entry
-    events.push({ t: 'hit', item: hit, points })
-    if (s.cleared % cfg.wordsPerLevel === 0) {
+    // +1: dấu cách ngăn từ — chuẩn WPM tính cả dấu cách (ở đây gõ xong từ là tự nổ, không cần gõ)
+    s.typedChars += next.length + 1
+    const text = textOfKey(hit.entry, next)
+    s.lastHit = next === hit.entry.key ? hit.entry : { ...hit.entry, key: next, text }
+    events.push({ t: 'hit', item: hit, points, text })
+    // Lượt ôn từ bị lỡ (finite) giữ nguyên nhịp — không lên cấp, không rơi nhanh dần
+    if (!cfg.finite && s.cleared % cfg.wordsPerLevel === 0) {
       s.level++
       events.push({ t: 'level', level: s.level })
     }
     return { kind: 'hit', events }
   }
-  if (s.items.some((it) => it.entry.key.startsWith(next))) {
+  if (s.items.some((it) => matchKey(it.entry, next) !== null)) {
     s.okKeys++
     s.buffer = next
     return { kind: 'ok', events }

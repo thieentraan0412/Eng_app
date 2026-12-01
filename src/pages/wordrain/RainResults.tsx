@@ -81,7 +81,12 @@ export default function RainResults({ summary: r, launch, isRecord, cloudNote, o
                   </button>
                 )}
                 <b>{m.text}</b>
-                {m.meaning && <span className="wr-missed-mean">{m.meaning}</span>}
+                {m.meaning && (
+                  <span className="wr-missed-mean">
+                    {m.meaning}
+                    {m.alts?.length ? ` · cũng đúng: ${m.alts.join(', ')}` : ''}
+                  </span>
+                )}
               </li>
             ))}
           </ul>

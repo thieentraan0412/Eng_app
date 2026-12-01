@@ -9,6 +9,7 @@ import {
   comboMult,
   createRain,
   focusOf,
+  matchKey,
   pauseRain,
   quitRain,
   stepRain,
@@ -147,13 +148,14 @@ export default function RainStage({ launch, onEnd }: Props) {
         // phát đạn cuối: từ đứng lại chờ đạn tới rồi mới nổ
         const travel = fxRef.current?.fire(p.x, p.y, true) ?? 0
         const e = ev.item.entry
-        const g: Ghost = { id: ev.item.id, text: e.text, meaning: launch.showMeaning || cfg.mode === 'meaning' ? e.meaning : undefined, points: ev.points, x: p.x, y: p.y, travel }
+        // ev.text = chữ đã gõ (có thể là từ đồng nghĩa của từ đang rơi)
+        const g: Ghost = { id: ev.item.id, text: ev.text, meaning: launch.showMeaning || cfg.mode === 'meaning' ? e.meaning : undefined, points: ev.points, x: p.x, y: p.y, travel }
         setGhosts((list) => [...list, g])
         later(() => setGhosts((list) => list.filter((x) => x !== g)), travel + 800)
-        if (launch.speak) speak(ev.item.entry.text, 1)
+        if (launch.speak) speak(ev.text, 1)
       } else if (ev.t === 'miss') {
         const e = ev.item.entry
-        const t: MissToast = { id: ev.item.id, text: e.text, note: e.meaning }
+        const t: MissToast = { id: ev.item.id, text: e.alts?.length ? [e.text, ...e.alts].join(' / ') : e.text, note: e.meaning }
         setToast(t)
         later(() => setToast((cur) => (cur === t ? null : cur)), 2200)
         if (launch.speak) speak(e.text, 0.9)
@@ -404,7 +406,11 @@ export default function RainStage({ launch, onEnd }: Props) {
   const focus = focusOf(s)
   const mult = comboMult(s.combo)
   const wpl = cfg.wordsPerLevel
-  const levelProgress = ((s.cleared % wpl) / wpl) * 100
+  // Lượt ôn từ bị lỡ không lên cấp -> thanh tiến độ là phần danh sách đã ôn xong
+  // (từ để rơi quay lại hàng chờ nên số còn lại không vượt quá danh sách ban đầu)
+  const progress = cfg.finite
+    ? (1 - (s.queue.length + s.items.length) / Math.max(1, launch.pool.length)) * 100
+    : ((s.cleared % wpl) / wpl) * 100
   const count = s.phase === 'countdown' ? Math.max(1, Math.ceil(s.countdownMs / 600)) : 0
   const placeholder = cfg.mode === 'meaning' ? 'Gõ từ tiếng Anh của nghĩa đang rơi…' : 'Gõ từ đang rơi…'
 
@@ -451,13 +457,15 @@ export default function RainStage({ launch, onEnd }: Props) {
           </button>
         </div>
       </div>
-      <div className="wr-progress" title="Tiến độ lên cấp">
-        <span style={{ width: `${levelProgress}%` }} />
+      <div className="wr-progress" title={cfg.finite ? 'Tiến độ ôn' : 'Tiến độ lên cấp'}>
+        <span style={{ width: `${progress}%` }} />
       </div>
 
       <div className="wr-field" ref={fieldRef} onMouseDown={keepFocus}>
         {s.items.map((it) => {
-          const cand = !!s.buffer && it.entry.key.startsWith(s.buffer)
+          // Khoá đang khớp phần đã gõ — ở kiểu Nhìn nghĩa có thể là từ đồng nghĩa (mặt nạ đổi theo)
+          const mk = s.buffer ? matchKey(it.entry, s.buffer) : null
+          const cand = mk !== null
           const n = cand ? s.buffer.length : 0
           const cls = [
             'wr-item',
@@ -495,7 +503,7 @@ export default function RainStage({ launch, onEnd }: Props) {
                 <>
                   <span className="wr-mean">{it.entry.meaning}</span>
                   <span className="wr-mask">
-                    {hintMask(it.entry.key, n, launch.firstLetter).map((c, i) => (
+                    {hintMask(mk ?? it.entry.key, n, launch.firstLetter).map((c, i) => (
                       <span key={i} className={c.typed ? 'is-typed' : c.space ? 'is-space' : ''}>
                         {c.space ? ' ' : c.ch}
                       </span>
