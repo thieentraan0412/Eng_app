@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mưa từ · Đang chơi · EngMaster</title>
+<link rel="stylesheet" href="style.css">
+<!--
+  MƯA TỪ — MÀN ĐANG CHƠI (bản thiết kế mới, chơi thử được)
+  Tham khảo:
+   · ZType            — gõ chữ cái đầu để KHOÁ một từ, khung ngắm + tia ngắm, pháo xoay theo mục tiêu
+   · Monkeytype       — giao diện tối giản, WPM trực tiếp + biểu đồ nhỏ, chữ kế tiếp gạch chân
+   · Duolingo         — tim, thanh cấp chia 10 ô, nhịp combo; kết thúc gợi ý "Ôn từ bị lỡ"
+   · Quizlet Gravity  — để rơi = khoảnh khắc học: từ + nghĩa hiện ngay, ghi vào nhật ký
+   · Typing of the Dead / kill-feed trong game — cột "Vừa gặp" ghi từng từ trúng / lỡ kèm nghĩa
+  Súng · đạn · nổ:
+   · Súng gắn trên ô gõ; đầu pháo có VÒNG NẠP đầy dần theo số chữ đã gõ của từ đang khoá; gõ sai → súng giật, lõi đỏ
+   · Mỗi phím đúng bắn ra CHÍNH chữ cái đó (thẻ chữ nhỏ màu nhấn); trúng thì viền thẻ loé, khung ngắm siết lại
+   · Chữ cuối: vòng nạp đầy + xanh, thẻ chuyển xanh (kiểu Nhìn nghĩa lộ đáp án), bắn TIA xanh có quầng
+   · Tia tới: thẻ chớp trắng rồi tan, các chữ của từ vỡ thành mảnh toả ngang rồi rơi, viền thẻ loang ra,
+     tia lửa nét bắn ra từ mép thẻ, "+điểm ×hệ số" bay lên — không dùng pháo giấy nhiều màu
+  Tham số URL: ?mode=meaning (kiểu Nhìn nghĩa) · ?demo=1 (tự chơi) · ?state=pause|over · ?theme=dark
+-->
+<style>
+  :root{--deck-h:96px;--rail-l:212px;--rail-r:268px}
+  html,body{height:100%}
+  body{overflow:hidden}
+  [hidden]{display:none!important}
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+  .rain{height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--bg);user-select:none}
+
+  /* ------------------------------------------------------------ Thanh trên */
+  .rbar{
+    flex:none;display:flex;align-items:center;gap:14px;height:56px;padding:0 14px 0 12px;
+    border-bottom:1px solid var(--border);background:var(--bg-elevated);position:relative;z-index:20;
+  }
+  .rbar-title{display:flex;align-items:center;gap:8px;min-width:0;flex:0 1 auto}
+  .rbar-title b{font-size:14px;font-weight:600;letter-spacing:-.014em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .level{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:10px;min-width:0}
+  .level-name{font-size:12.5px;font-weight:600;white-space:nowrap;letter-spacing:-.01em}
+  .segs{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;width:min(280px,100%);min-width:70px}
+  .segs i{height:6px;border-radius:2px;background:var(--surface-3);transition:background var(--t)}
+  .segs i.on{background:var(--accent)}
+  .segs.is-up i{animation:seg-up .7s ease-out}
+  @keyframes seg-up{0%,40%{background:var(--accent)}}
+  .level-meta{font-size:12px;color:var(--text-4);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .lives{display:flex;align-items:center;gap:2px}
+  .heart{display:grid;place-items:center;width:22px;height:22px}
+  .heart .ico{width:19px;height:19px;color:var(--border-2);stroke-width:1.7}
+  .heart.full .ico{color:var(--err);fill:var(--err)}
+  .heart.lost{animation:heart-lost .65s ease-out}
+  @keyframes heart-lost{
+    0%{transform:scale(1.5)}
+    35%{transform:scale(.75) rotate(-14deg)}
+    60%{transform:translateX(-2px)}80%{transform:translateX(2px)}
+  }
+  .rbar-actions{display:flex;align-items:center;gap:2px}
+
+  /* Chỉ số gọn cho điện thoại (cột trái bị ẩn) */
+  .mstats{display:none}
+
+  /* ------------------------------------------------------------- Bố cục */
+  .rbody{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:var(--rail-l) minmax(0,1fr) var(--rail-r)}
+  .rail{display:flex;flex-direction:column;min-height:0;background:var(--bg-elevated);border-right:1px solid var(--border)}
+  .rail-feed{border-right:none;border-left:1px solid var(--border)}
+  .lbl{display:block;font-size:10.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-4)}
+
+  /* Cột trái: chỉ số */
+  .rs{padding:16px 18px;border-bottom:1px solid var(--border)}
+  .rs-num{display:flex;align-items:baseline;gap:8px;margin-top:3px}
+  .rs-num b{font-size:22px;font-weight:700;letter-spacing:-.03em;line-height:1.15;font-variant-numeric:tabular-nums}
+  .rs-score .rs-num b{font-size:32px}
+  .gain{font-size:12.5px;font-weight:700;color:var(--ok);font-variant-numeric:tabular-nums;opacity:0}
+  .gain.go{animation:gain 1s ease-out}
+  @keyframes gain{0%{opacity:0;transform:translateY(6px)}15%{opacity:1;transform:none}70%{opacity:1}100%{opacity:0;transform:translateY(-4px)}}
+  .rec{margin-top:10px}
+  .rec .bar{display:block;height:4px}
+  .rec-txt{display:flex;justify-content:space-between;gap:8px;margin-top:6px;font-size:11.5px;color:var(--text-4);font-variant-numeric:tabular-nums}
+  .rec.is-beat .rec-txt{color:var(--warn);font-weight:600}
+  .rec.is-beat .bar>i{background:var(--warn)}
+  .spark{display:block;width:100%;height:30px;margin-top:8px;overflow:visible}
+  .spark polyline{fill:none;stroke:var(--accent);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+  .spark path{fill:var(--accent-soft);stroke:none}
+  .acc-row{display:flex;align-items:center;gap:10px;margin-top:8px}
+  .acc-row .bar{flex:1 1 auto}
+  .acc-row small{font-size:11.5px;color:var(--text-4);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .combo-row{display:flex;align-items:center;gap:8px;margin-top:3px}
+  .combo-row b{font-size:22px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+  .combo-row .ico{width:17px;height:17px;color:var(--text-4)}
+  .rs-combo.is-hot .combo-row .ico{color:var(--warn);fill:var(--warn-soft)}
+  .mult{margin-left:auto}
+  .rs-combo.is-break{animation:combo-break .55s ease-out}
+  @keyframes combo-break{0%,40%{background:var(--err-soft)}}
+  .pips{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:9px}
+  .pips i{height:5px;border-radius:99px;background:var(--surface-3);transition:background var(--t-fast)}
+  .pips i.on{background:var(--warn)}
+  .rs-note{font-size:11.5px;color:var(--text-4);margin-top:7px;line-height:1.45}
+  .rail-tip{margin-top:auto;padding:14px 18px;font-size:12px;color:var(--text-3);line-height:1.55;border-top:1px solid var(--border)}
+  .rail-tip b{display:flex;align-items:center;gap:6px;color:var(--text-2);font-weight:600;margin-bottom:3px}
+  .rail-tip .ico{width:14px;height:14px}
+
+  /* Cột phải: nhật ký "Vừa gặp" */
+  .feed-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px 10px}
+  .feed-counts{display:flex;gap:5px}
+  .feed{flex:1 1 auto;min-height:0;overflow:auto;padding:0 10px 12px;display:flex;flex-direction:column;gap:4px}
+  .fe{
+    display:flex;align-items:center;gap:9px;padding:7px 6px 7px 9px;border-radius:var(--r-md);
+    border:1px solid transparent;animation:fe-in .28s cubic-bezier(.2,0,.2,1)
+  }
+  @keyframes fe-in{from{opacity:0;transform:translateY(-6px)}}
+  .fe-ico{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center}
+  .fe-ico .ico{width:12px;height:12px;stroke-width:2.4}
+  .fe.is-ok .fe-ico{background:var(--ok-soft);color:var(--ok)}
+  .fe.is-miss{background:var(--err-soft);border-color:var(--err-border)}
+  .fe.is-miss .fe-ico{background:var(--err);color:#fff}
+  .fe-body{display:flex;flex-direction:column;min-width:0;flex:1 1 auto;line-height:1.3}
+  .fe-body b{font-size:13.5px;font-weight:600;letter-spacing:-.01em}
+  .fe-body span{font-size:12px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fe.is-miss .fe-body b{color:var(--err)}
+  .fe .icon-btn{width:26px;height:26px}
+  .fe .icon-btn .ico{width:15px;height:15px}
+  .feed-empty{padding:4px 16px;font-size:12.5px;color:var(--text-4);line-height:1.55}
+
+  /* ------------------------------------------------------------- Sân chơi */
+  .arena{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0}
+  .sky{
+    position:relative;flex:1 1 auto;min-height:0;overflow:hidden;
+    background:linear-gradient(180deg,var(--surface-2),var(--bg) 72%);
+  }
+  .sky canvas,.fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .fx{z-index:6}
+  .words{position:absolute;inset:0}
+  .ground{position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--border-2);z-index:1}
+  .ground.is-hit{animation:ground-hit .7s ease-out}
+  @keyframes ground-hit{0%,35%{background:var(--err);box-shadow:0 0 16px 2px color-mix(in srgb,var(--err) 55%,transparent);height:2px}}
+  /* vùng nguy hiểm: đậm dần theo từ thấp nhất (--danger 0 → 1) */
+  .dzone{
+    position:absolute;left:0;right:0;bottom:0;height:26%;pointer-events:none;opacity:var(--danger,0);
+    background:
+      linear-gradient(0deg,color-mix(in srgb,var(--err) 13%,transparent),transparent),
+      repeating-linear-gradient(135deg,color-mix(in srgb,var(--err) 9%,transparent) 0 6px,transparent 6px 14px);
+    -webkit-mask-image:linear-gradient(0deg,#000 30%,transparent);mask-image:linear-gradient(0deg,#000 30%,transparent);
+    transition:opacity .25s linear;
+  }
+
+  /* Từ đang rơi */
+  .w{
+    position:absolute;left:0;top:0;will-change:transform;z-index:2;
+    display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 13px 7px;
+    background:var(--surface);border:1px solid var(--border-2);border-radius:var(--r-md);box-shadow:var(--sh-sm);
+    white-space:nowrap;color:var(--text);
+    transition:opacity var(--t-fast),background-color var(--t-fast),border-color var(--t-fast),color var(--t-fast),box-shadow var(--t-fast);
+  }
+  .w-word{font-size:19px;font-weight:600;letter-spacing:-.012em;line-height:1.25}
+  .w-sub{font-size:11.5px;font-weight:500;color:var(--text-3);max-width:200px;overflow:hidden;text-overflow:ellipsis}
+  .w-mean{font-size:15.5px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
+  .w-mask{font-family:ui-monospace,"JetBrains Mono","Cascadia Code",Consolas,monospace;font-size:13.5px;font-weight:600;letter-spacing:.16em;color:var(--text-4)}
+  .w .done{opacity:.5}
+  .w .nx{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px;text-decoration-color:var(--accent)}
+  /* từ thấp nhất khi chưa khoá: gợi ý nên gõ từ này */
+  .w.is-next{border-color:var(--accent-border);box-shadow:var(--sh-md),0 0 0 3px var(--accent-ring)}
+  /* từ đã khoá: nền nhấn + khung ngắm 4 góc */
+  .w.is-target{background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff);box-shadow:var(--sh-md),0 0 0 4px var(--accent-ring);z-index:3}
+  .w.is-target .w-sub,.w.is-target .w-mask{color:inherit;opacity:.82}
+  .w.is-target .nx{text-decoration-color:currentColor}
+  .w.is-target::before{
+    --c:var(--accent);--a:11px;content:"";position:absolute;inset:-9px;pointer-events:none;
+    background:
+      linear-gradient(var(--c),var(--c)) left top/var(--a) 2px,linear-gradient(var(--c),var(--c)) left top/2px var(--a),
+      linear-gradient(var(--c),var(--c)) right top/var(--a) 2px,linear-gradient(var(--c),var(--c)) right top/2px var(--a),
+      linear-gradient(var(--c),var(--c)) left bottom/var(--a) 2px,linear-gradient(var(--c),var(--c)) left bottom/2px var(--a),
+      linear-gradient(var(--c),var(--c)) right bottom/var(--a) 2px,linear-gradient(var(--c),var(--c)) right bottom/2px var(--a);
+    background-repeat:no-repeat;animation:lock .22s ease-out;
+  }
+  @keyframes lock{from{opacity:0;transform:scale(1.35)}}
+  .w.is-dim{opacity:.38}
+  .w.is-danger{border-color:var(--err-border);background:var(--err-soft)}
+  .w.is-target.is-danger{background:var(--err);border-color:var(--err);box-shadow:var(--sh-md),0 0 0 4px color-mix(in srgb,var(--err) 22%,transparent)}
+  .w.is-target.is-danger::before{--c:var(--err)}
+  /* trúng từng chữ: viền nhấn loé + khung ngắm siết lại */
+  .w.is-struck{animation:struck .2s ease-out}
+  @keyframes struck{0%{box-shadow:var(--sh-md),0 0 0 6px color-mix(in srgb,var(--accent) 26%,transparent)}}
+  .w.is-target.is-struck::before{animation:tighten .2s ease-out}
+  @keyframes tighten{0%{transform:scale(.86)}}
+  /* gõ đủ từ: thẻ "nạp đầy" màu xanh chờ tia cuối… */
+  .w.is-hit{background:var(--ok);border-color:var(--ok);color:var(--on-accent,#fff);box-shadow:var(--sh-md),0 0 0 4px color-mix(in srgb,var(--ok) 24%,transparent);z-index:3}
+  .w.is-hit .w-sub,.w.is-hit .w-mean{color:inherit;opacity:.85}
+  .w-ans{font-size:19px;font-weight:600;letter-spacing:-.012em;line-height:1.25}
+  /* …tia tới nơi: chớp trắng, thẻ phồng nhẹ rồi tan; chữ trong thẻ được thay bằng mảnh chữ bay ra */
+  .w.is-blast{animation:blast .22s ease-out forwards}
+  .w.is-blast .ch{visibility:hidden}
+  .w.is-blast::after{content:"";position:absolute;inset:-1px;border-radius:inherit;background:#fff;opacity:0;animation:flash .2s ease-out}
+  @keyframes flash{0%{opacity:.92}}
+  @keyframes blast{0%{transform:var(--tf) scale(1)}35%{opacity:1;transform:var(--tf) scale(1.07)}100%{opacity:0;transform:var(--tf) scale(1.14)}}
+  .rain.is-paused .w{filter:blur(7px)}
+
+  .shards{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+  .shard{position:absolute;left:0;top:0;white-space:pre;will-change:transform,opacity}
+
+  .pts{
+    position:absolute;z-index:6;display:inline-flex;align-items:center;gap:5px;pointer-events:none;
+    transform:translate(-50%,-100%);font-size:15px;font-weight:700;color:var(--ok);font-variant-numeric:tabular-nums;
+    letter-spacing:-.01em;animation:pts .95s cubic-bezier(.2,0,.2,1) .06s both
+  }
+  .pts em{font-style:normal;font-size:11.5px;font-weight:700;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-border);border-radius:5px;padding:0 4px;line-height:17px}
+  @keyframes pts{0%{opacity:0;transform:translate(-50%,-55%) scale(.85)}18%{opacity:1;transform:translate(-50%,-115%) scale(1.06)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,-200%)}}
+
+  .banner{
+    position:absolute;left:50%;top:18px;z-index:7;transform:translateX(-50%);pointer-events:none;
+    display:flex;align-items:center;gap:10px;padding:8px 14px 8px 10px;
+    background:var(--surface);border:1px solid var(--accent-border);border-radius:var(--r-full);box-shadow:var(--sh-md);
+    animation:banner 1.8s cubic-bezier(.2,0,.2,1) forwards;
+  }
+  .banner .mark{width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--on-accent,#fff);display:grid;place-items:center}
+  .banner .mark .ico{width:14px;height:14px;stroke-width:2}
+  .banner b{font-size:14px;font-weight:700;letter-spacing:-.016em}
+  .banner span{font-size:12.5px;color:var(--text-3)}
+  @keyframes banner{0%{opacity:0;transform:translate(-50%,-14px)}12%{opacity:1;transform:translate(-50%,0)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-8px)}}
+
+  /* ------------------------------------------------- Bệ pháo + ô gõ (dải dưới) */
+  .gunbar{
+    position:relative;flex:none;height:var(--deck-h);padding:0 16px 9px;
+    display:grid;grid-template-columns:1fr auto 1fr;align-items:end;gap:16px;
+    background:var(--bg-elevated);
+  }
+  .gun-hint{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-4);padding-bottom:7px;white-space:nowrap}
+  .gun-hint.r{justify-content:flex-end}
+  .gun{display:flex;flex-direction:column;align-items:center}
+  /* Khẩu pháo gắn trên ô gõ:
+     · bệ cùng chất liệu với ô gõ (nền + viền mảnh) nên súng và ô gõ là một khối
+     · đầu pháo tròn có VÒNG NẠP: đầy dần theo số chữ đã gõ của từ đang khoá, đầy hẳn = bắn tia cuối
+     · nòng thon màu mực, đầu nòng đổi sang màu nhấn khi đã khoá mục tiêu */
+  .turret{position:relative;z-index:1;display:block;width:96px;height:54px;overflow:visible;margin-bottom:-3px}
+  .t-mount{fill:var(--surface)}
+  .t-mount-edge{fill:none;stroke:var(--border-2);stroke-width:1.2}
+  .t-barrel{fill:var(--text)}
+  .t-groove{fill:var(--surface);opacity:.4}
+  .t-muzzle{fill:var(--text);transition:fill var(--t-fast)}
+  .t-head{fill:var(--surface);stroke:var(--text);stroke-width:2;transition:stroke var(--t-fast)}
+  .t-track{fill:none;stroke:var(--surface-3);stroke-width:3.2}
+  .t-charge{fill:none;stroke:var(--accent);stroke-width:3.2;stroke-linecap:round;stroke-dasharray:0 100;transition:stroke var(--t-fast)}
+  .t-core{fill:var(--text);transition:fill var(--t-fast)}
+  .gun.is-lock .t-muzzle,.gun.is-lock .t-core{fill:var(--accent)}
+  .gun.is-fire .t-charge{stroke:var(--ok)}
+  .gun.is-fire .t-core{fill:var(--ok)}
+  .gun.is-fire .t-head{stroke:var(--ok)}
+  /* gõ sai: súng giật ngang, lõi đỏ */
+  .gun.is-jam .turret{animation:jam .3s}
+  .gun.is-jam .t-core{animation:core-jam .45s}
+  @keyframes core-jam{0%,60%{fill:var(--err)}}
+  @keyframes jam{20%{transform:translateX(-3px) rotate(-2deg)}50%{transform:translateX(3px) rotate(2deg)}80%{transform:translateX(-1px)}}
+  .console{
+    position:relative;display:flex;align-items:center;justify-content:center;
+    min-width:280px;max-width:min(440px,52vw);height:34px;padding:0 16px;
+    background:var(--surface);border:1px solid var(--border-2);border-radius:var(--r-full);box-shadow:var(--sh-sm);
+    font-size:17px;font-weight:600;letter-spacing:.01em;white-space:pre;overflow:hidden;
+    transition:border-color var(--t-fast),box-shadow var(--t-fast);
+  }
+  .gun.is-lock .console{border-color:var(--accent);box-shadow:var(--sh-sm),0 0 0 3px var(--accent-ring)}
+  .console.is-err{animation:shake .3s,err-edge .5s}
+  @keyframes err-edge{0%,50%{border-color:var(--err);box-shadow:var(--sh-sm),0 0 0 3px color-mix(in srgb,var(--err) 18%,transparent)}}
+  .c-ghost{color:var(--text-4);font-weight:500}
+  .c-ph{color:var(--text-4);font-weight:400;font-size:13.5px;letter-spacing:0}
+  .c-bad{color:var(--err);text-decoration:line-through;animation:c-bad .45s forwards}
+  @keyframes c-bad{to{opacity:0}}
+  .caret{flex:none;width:2px;height:19px;margin:0 1px;border-radius:1px;background:var(--accent);animation:blink 1.06s steps(1) infinite}
+  .rain:not(.is-playing) .caret{visibility:hidden}
+  @keyframes blink{50%{opacity:0}}
+  @keyframes shake{20%{transform:translateX(-6px)}40%{transform:translateX(5px)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
+  /* tên từ vừa rơi mất: hiện ngay dưới chỗ chạm đáy, không che vùng chơi */
+  .miss-tag{
+    position:absolute;top:7px;z-index:7;transform:translateX(-50%);pointer-events:none;
+    display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 10px 0 7px;border-radius:var(--r-full);
+    background:var(--err);color:#fff;font-size:12.5px;font-weight:600;white-space:nowrap;
+    animation:miss-tag 2.2s ease-out forwards;box-shadow:var(--sh-md);
+  }
+  [data-theme=dark] .miss-tag{color:var(--on-accent)}
+  .miss-tag .ico{width:12px;height:12px;stroke-width:2.6}
+  .miss-tag span{font-weight:500;opacity:.9}
+  @keyframes miss-tag{0%{opacity:0;transform:translate(-50%,-8px) scale(.9)}10%{opacity:1;transform:translate(-50%,0)}80%{opacity:1}100%{opacity:0}}
+
+  .kb{position:absolute;left:50%;bottom:10px;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}
+
+  /* ------------------------------------------------------------- Lớp phủ */
+  .ov{position:absolute;inset:0;z-index:9;display:grid;place-items:center;padding:16px;
+    background:color-mix(in srgb,var(--bg) 58%,transparent);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+  .ov.clear{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:none}
+  .count{font-size:96px;font-weight:700;letter-spacing:-.05em;line-height:1;color:var(--accent);font-variant-numeric:tabular-nums;animation:count .6s ease-out}
+  @keyframes count{from{opacity:0;transform:scale(1.4)}}
+  .sheet{
+    width:min(420px,100%);max-height:100%;overflow:auto;padding:22px 22px 20px;
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--r-xl);box-shadow:var(--sh-lg);
+    animation:fade-up .26s cubic-bezier(.2,0,.2,1);
+  }
+  .sheet-kicker{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--text-3)}
+  .sheet-kicker .ico{width:14px;height:14px}
+  .sheet h2{font-size:21px;font-weight:700;letter-spacing:-.028em;margin:4px 0 14px}
+  .tips{display:flex;flex-direction:column;gap:10px;margin:14px 0 18px}
+  .tips li{display:flex;gap:10px;font-size:13px;color:var(--text-2);line-height:1.5}
+  .tips .ico{flex:none;width:16px;height:16px;margin-top:2px;color:var(--accent-text)}
+  .sheet-actions{display:flex;gap:8px;flex-wrap:wrap}
+  .sheet-actions .btn-primary{flex:1 1 auto;justify-content:center}
+  .btn .kbd{margin-left:4px;background:transparent;border-color:currentColor;color:inherit;opacity:.65}
+  .pstats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:2px 0 16px}
+  .pstats div{padding:9px 6px;text-align:center;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-md)}
+  .pstats b{display:block;font-size:17px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .pstats span{font-size:11px;color:var(--text-4)}
+  .pause-feed{display:none;margin:-4px 0 16px}
+  .pause-feed .lbl{margin-bottom:6px}
+  .pause-feed .feed{padding:0;max-height:180px}
+
+  /* Kết thúc lượt */
+  .sheet-over{width:min(560px,100%);text-align:center}
+  .over-score{font-size:52px;font-weight:700;letter-spacing:-.045em;line-height:1;font-variant-numeric:tabular-nums;margin-top:6px}
+  .over-unit{font-size:12.5px;color:var(--text-4);margin-top:2px}
+  .over-rec{margin-top:10px}
+  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:18px 0 8px}
+  .tiles div{padding:12px 8px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-md)}
+  .tiles b{display:block;font-size:24px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+  .tiles span{font-size:11.5px;color:var(--text-4)}
+  .subline{display:flex;justify-content:center;flex-wrap:wrap;gap:4px 16px;font-size:12.5px;color:var(--text-4)}
+  .subline b{color:var(--text-2);font-weight:600}
+  .over-missed{margin:18px 0 18px;text-align:left}
+  .over-missed .lbl{margin-bottom:8px}
+  .mlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+  .mlist li{display:flex;flex-direction:column;padding:7px 10px;border:1px solid var(--err-border);border-left:3px solid var(--err);border-radius:var(--r-sm);background:var(--surface)}
+  .mlist b{font-size:13.5px;font-weight:600}
+  .mlist span{font-size:12px;color:var(--text-3)}
+  .sheet-over .sheet-actions{justify-content:center}
+  .sheet-over .sheet-actions .btn-primary{flex:0 1 auto}
+
+  /* ------------------------------------------------------------- Điện thoại */
+  @media (max-width:920px){
+    :root{--deck-h:86px}
+    .turret{width:80px;height:45px;margin-bottom:-2px}
+    .rbody{grid-template-columns:minmax(0,1fr)}
+    .rail{display:none}
+    .rbar{gap:10px;padding:0 8px}
+    .rbar-title,.level-meta,.gun-hint{display:none}
+    .level{justify-content:flex-start}
+    .segs{width:100%}
+    .mstats{
+      display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;
+      padding:7px 14px;border-bottom:1px solid var(--border);background:var(--bg-elevated);font-size:12.5px;color:var(--text-3)
+    }
+    .mstats b{font-size:15px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+    .mstats .ms-combo{display:flex;align-items:center;gap:4px}
+    .mstats .ms-combo .ico{width:14px;height:14px}
+    .gunbar{grid-template-columns:1fr;padding:0 12px 8px}
+    .console{min-width:0;width:min(340px,calc(100vw - 24px));max-width:none;font-size:16px}
+    .w{padding:5px 11px 6px}
+    .w-word{font-size:17px}
+    .w-mean{font-size:14.5px}
+    .pause-feed{display:block}
+    .pstats{grid-template-columns:repeat(2,1fr)}
+    .tiles b{font-size:20px}
+    .over-score{font-size:44px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .w.is-target::before,.heart.lost,.ground.is-hit,.console.is-err,.rs-combo.is-break,.segs.is-up i,
+    .w.is-struck,.w.is-target.is-struck::before,.gun.is-jam .turret{animation:none}
+    .w.is-blast{animation:fade-out .2s linear forwards}
+    .miss-tag{animation:fade-out 2.2s linear forwards}
+    @keyframes fade-out{0%,80%{opacity:1}100%{opacity:0}}
+  }
+</style>
+</head>
+<body>
+
+<div class="rain" id="app">
+
+  <!-- ------------------------------------------------------------- Thanh trên -->
+  <header class="rbar">
+    <a class="icon-btn" href="../index.html" aria-label="Thoát lượt chơi" title="Thoát"><i data-ico="x"></i></a>
+    <div class="rbar-title">
+      <b>IELTS Band 7</b>
+      <span class="badge" id="modeBadge">Nhìn chữ</span>
+    </div>
+    <div class="level" title="Lên cấp sau mỗi 10 từ — từ rơi nhanh dần">
+      <span class="level-name" id="lvlName">Cấp 1</span>
+      <span class="segs" id="segs" aria-hidden="true"></span>
+      <span class="level-meta" id="lvlMeta">0/10 từ</span>
+    </div>
+    <div class="lives" id="lives" role="img" aria-label="Còn 5 trên 5 mạng"></div>
+    <div class="rbar-actions">
+      <button class="icon-btn" id="btnPause" aria-label="Tạm dừng" title="Tạm dừng (Esc)"><i data-ico="pause"></i></button>
+      <button class="icon-btn" data-theme-toggle aria-label="Đổi giao diện"></button>
+    </div>
+  </header>
+
+  <!-- Điện thoại: chỉ số gọn thay cho cột trái -->
+  <div class="mstats" aria-hidden="true">
+    <span><b id="mScore">0</b> điểm</span>
+    <span><b id="mWpm">—</b> WPM</span>
+    <span class="ms-combo"><i data-ico="flame"></i><b id="mCombo">0</b><span id="mMult"></span></span>
+  </div>
+
+  <div class="rbody">
+
+    <!-- ---------------------------------------------------------- Cột trái -->
+    <aside class="rail rail-stats" aria-label="Chỉ số">
+      <div class="rs rs-score">
+        <span class="lbl">Điểm</span>
+        <div class="rs-num"><b id="score">0</b><span class="gain" id="gain"></span></div>
+        <div class="rec" id="rec">
+          <span class="bar bar-accent"><i id="recBar" style="width:0%"></i></span>
+          <div class="rec-txt"><span id="recTxt">Kỷ lục 1.240</span><span id="recPct">0%</span></div>
+        </div>
+      </div>
+      <div class="rs">
+        <span class="lbl">Tốc độ · WPM</span>
+        <div class="rs-num"><b id="wpm">—</b></div>
+        <svg class="spark" id="spark" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><path d=""/><polyline points=""/></svg>
+      </div>
+      <div class="rs">
+        <span class="lbl">Chính xác</span>
+        <div class="acc-row">
+          <b id="acc" style="font-size:22px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums">—</b>
+          <span class="bar bar-ok"><i id="accBar" style="width:0%"></i></span>
+        </div>
+        <div class="acc-row" style="margin-top:4px"><small id="keys">0 phím đúng · 0 sai</small></div>
+      </div>
+      <div class="rs rs-combo" id="comboBox">
+        <span class="lbl">Combo</span>
+        <div class="combo-row"><i data-ico="flame"></i><b id="combo">0</b><span class="badge mult" id="mult">×1</span></div>
+        <div class="pips" id="pips"><i></i><i></i><i></i><i></i><i></i></div>
+        <p class="rs-note">Mỗi 5 từ liên tiếp tăng hệ số điểm, tối đa ×3.</p>
+      </div>
+      <div class="rail-tip">
+        <b><i data-ico="target"></i> Khoá mục tiêu</b>
+        Gõ chữ cái đầu để khoá một từ, gõ tiếp cho tới hết — không cần Enter.
+      </div>
+    </aside>
+
+    <!-- ---------------------------------------------------------- Sân chơi -->
+    <main class="arena" id="arena">
+      <div class="sky" id="sky">
+        <canvas id="bg" aria-hidden="true"></canvas>
+        <div class="dzone" aria-hidden="true"></div>
+        <div class="words" id="words"></div>
+        <div class="shards" id="shards" aria-hidden="true"></div>
+        <div class="ground" id="ground"></div>
+
+        <!-- Sẵn sàng -->
+        <div class="ov" id="ovReady">
+          <div class="sheet">
+            <span class="sheet-kicker"><i data-ico="rain"></i> Mưa từ · IELTS Band 7 · 44 từ</span>
+            <h2>Sẵn sàng?</h2>
+            <div class="segmented" role="radiogroup" aria-label="Kiểu chơi">
+              <button role="radio" data-mode="word"><i data-ico="type"></i> Nhìn chữ gõ chữ</button>
+              <button role="radio" data-mode="meaning"><i data-ico="lang"></i> Nhìn nghĩa gõ từ</button>
+            </div>
+            <ul class="tips">
+              <li><i data-ico="target"></i><span>Gõ <b>chữ cái đầu</b> để khoá một từ — khẩu pháo quay về phía nó.</span></li>
+              <li><i data-ico="zap"></i><span>Gõ đủ chữ là từ nổ, không cần Enter. Gõ sai không mất khoá, chỉ mất combo.</span></li>
+              <li><i data-ico="repeat"></i><span>Để rơi mất một mạng — từ đó hiện kèm nghĩa và quay lại sau vài lượt.</span></li>
+            </ul>
+            <div class="sheet-actions">
+              <button class="btn btn-primary btn-lg" id="btnGo"><i data-ico="play"></i> Bắt đầu <span class="kbd">Enter</span></button>
+              <button class="btn btn-lg" id="btnDemo"><i data-ico="sparkle"></i> Xem tự chơi</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Đếm ngược -->
+        <div class="ov clear" id="ovCount" hidden><div class="count" id="count">3</div></div>
+
+        <!-- Tạm dừng -->
+        <div class="ov" id="ovPause" hidden>
+          <div class="sheet">
+            <span class="sheet-kicker"><i data-ico="pause"></i> Đang tạm dừng</span>
+            <h2>Nghỉ một chút</h2>
+            <div class="pstats" id="pStats"></div>
+            <div class="pause-feed">
+              <span class="lbl">Vừa gặp</span>
+              <ul class="feed" id="pFeed"></ul>
+            </div>
+            <div class="sheet-actions">
+              <button class="btn btn-primary btn-lg" id="btnResume"><i data-ico="play"></i> Tiếp tục <span class="kbd">Enter</span></button>
+              <button class="btn btn-lg" id="btnQuit">Kết thúc</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Kết thúc -->
+        <div class="ov" id="ovOver" hidden>
+          <div class="sheet sheet-over" id="overBody"></div>
+        </div>
+      </div>
+
+      <!-- Bệ pháo + ô gõ -->
+      <div class="gunbar" id="deck">
+        <span class="gun-hint"><span class="kbd">Esc</span> tạm dừng</span>
+        <div class="gun">
+          <svg class="turret" id="turret" viewBox="0 0 96 54" aria-hidden="true">
+            <!-- bệ: hai vai thoải nối xuống ô gõ -->
+            <path class="t-mount" d="M16 56C25 56 27 44 36 44H60C69 44 71 56 80 56Z"/>
+            <path class="t-mount-edge" d="M16 55.2C25 55.2 27 44 36 44H60C69 44 71 55.2 80 55.2"/>
+            <!-- nòng: xoay quanh tâm đầu pháo (48,38), giật lùi khi bắn -->
+            <g id="barrel">
+              <path class="t-barrel" d="M43.6 38 44.7 10.4Q44.8 9 46.2 9H49.8Q51.2 9 51.3 10.4L52.4 38Z"/>
+              <rect class="t-groove" x="47.2" y="14" width="1.6" height="15" rx=".8"/>
+              <rect class="t-muzzle" x="43" y="4.5" width="10" height="6.5" rx="2.2"/>
+            </g>
+            <!-- đầu pháo + vòng nạp -->
+            <circle class="t-head" cx="48" cy="38" r="13"/>
+            <circle class="t-track" cx="48" cy="38" r="8.4"/>
+            <circle class="t-charge" id="charge" cx="48" cy="38" r="8.4" pathLength="100" transform="rotate(-90 48 38)"/>
+            <circle class="t-core" cx="48" cy="38" r="3"/>
+          </svg>
+          <div class="console" id="console" aria-hidden="true"></div>
+        </div>
+        <span class="gun-hint r"><span class="kbd">Enter</span> bỏ khoá từ</span>
+      </div>
+
+      <canvas class="fx" id="fx" aria-hidden="true"></canvas>
+      <input class="kb" id="kb" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-label="Ô gõ từ">
+    </main>
+
+    <!-- ---------------------------------------------------------- Cột phải -->
+    <aside class="rail rail-feed" aria-label="Vừa gặp">
+      <div class="feed-head">
+        <span class="lbl">Vừa gặp</span>
+        <span class="feed-counts">
+          <span class="badge badge-ok"><i data-ico="check"></i><span id="nOk">0</span></span>
+          <span class="badge badge-err"><i data-ico="x"></i><span id="nMiss">0</span></span>
+        </span>
+      </div>
+      <p class="feed-empty" id="feedEmpty">Từ bạn bắn trúng hoặc để rơi sẽ hiện ở đây kèm nghĩa — bấm loa để nghe lại.</p>
+      <ul class="feed" id="feed"></ul>
+    </aside>
+  </div>
+
+  <div class="sr" role="status" aria-live="polite" id="sr"></div>
+</div>
+
+<script src="../app.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ======================================================== Dữ liệu mẫu */
+  var WORDS = [
+    ['accommodate', 'cung cấp chỗ ở'], ['benefit', 'lợi ích'], ['challenge', 'thử thách'], ['decline', 'suy giảm'],
+    ['efficient', 'hiệu quả'], ['fluctuate', 'dao động'], ['generate', 'tạo ra'], ['habitat', 'môi trường sống'],
+    ['income', 'thu nhập'], ['journey', 'chuyến đi'], ['knowledge', 'kiến thức'], ['landscape', 'phong cảnh'],
+    ['maintain', 'duy trì'], ['negotiate', 'đàm phán'], ['obstacle', 'trở ngại'], ['priority', 'ưu tiên'],
+    ['quality', 'chất lượng'], ['reduce', 'giảm bớt'], ['sustainable', 'bền vững'], ['tradition', 'truyền thống'],
+    ['urban', 'thuộc đô thị'], ['vehicle', 'phương tiện'], ['wealth', 'sự giàu có'], ['youth', 'tuổi trẻ'],
+    ['zone', 'khu vực'], ['analyse', 'phân tích'], ['budget', 'ngân sách'], ['climate', 'khí hậu'],
+    ['demand', 'nhu cầu'], ['emission', 'khí thải'], ['facility', 'cơ sở vật chất'], ['growth', 'sự tăng trưởng'],
+    ['harvest', 'vụ thu hoạch'], ['impact', 'tác động'], ['labour', 'lao động'], ['method', 'phương pháp'],
+    ['network', 'mạng lưới'], ['opinion', 'ý kiến'], ['pollution', 'sự ô nhiễm'], ['resource', 'tài nguyên'],
+    ['shortage', 'sự thiếu hụt'], ['trend', 'xu hướng'], ['valuable', 'có giá trị'], ['welfare', 'phúc lợi']
+  ].map(function (p) { return { key: p[0], m: p[1] }; });
+
+  var BEST = 1240, LIVES = 5, PER_LEVEL = 10, LANES_WIDE = 5, LANES_NARROW = 3, COUNT_MS = 1800;
+
+  var qs = new URLSearchParams(location.search);
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var narrowMq = matchMedia('(max-width: 920px)');
+  var mode = qs.get('mode') === 'meaning' ? 'meaning' : 'word';
+  if (qs.get('theme') && window.EMTheme) window.EMTheme.apply(qs.get('theme'));
+
+  /* ======================================================== Phần tử */
+  function $(id) { return document.getElementById(id); }
+  var app = $('app'), arena = $('arena'), sky = $('sky'), wordsEl = $('words'), deck = $('deck');
+  var bg = $('bg'), fxc = $('fx'), bgx = bg.getContext('2d'), fx = fxc.getContext('2d');
+  var kb = $('kb'), consoleEl = $('console'), barrel = $('barrel'), turret = $('turret'), chargeEl = $('charge');
+  var gunEl = consoleEl.parentNode, shardsEl = $('shards');
+  var ico = function (n) { return window.EMIcon ? window.EMIcon(n) : ''; };
+  var fmt = function (n) { return n.toLocaleString('vi-VN'); };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var shuffle = function (a) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; };
+  var mult = function (c) { return 1 + 0.5 * Math.min(4, Math.floor(Math.max(0, c - 1) / 5)); };
+  function replayCls(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+
+  // dựng sẵn 10 ô cấp + tim
+  $('segs').innerHTML = new Array(PER_LEVEL + 1).join('<i></i>');
+  $('lives').innerHTML = new Array(LIVES + 1).join('<span class="heart">' + ico('heart') + '</span>');
+
+  /* ======================================================== Trạng thái */
+  var S;
+  function fresh(pool, finite) {
+    return {
+      phase: 'ready', clock: 0, cd: 0, nextSpawn: 0, items: [], queue: shuffle(pool), pool: pool.slice(), finite: !!finite,
+      recent: [], lastLane: -1, lives: LIVES, score: 0, combo: 0, maxCombo: 0, level: 1, cleared: 0,
+      ok: 0, bad: 0, chars: 0, hits: [], spark: [], sparkT: 0, missed: [], log: [],
+      target: null, buf: '', nextId: 1, bot: false, botT: 0, botSkip: null, nOk: 0, nMiss: 0, ended: null, best: BEST
+    };
+  }
+  S = fresh(WORDS, false);
+
+  /* ======================================================== Kích thước */
+  var W = 800, H = 500, AW = 800, AH = 600, pivot = { x: 400, y: 560 }, gunScale = 1;
+  var DPR = 1;
+  function measure() {
+    DPR = window.devicePixelRatio || 1;
+    W = sky.clientWidth; H = sky.clientHeight; AW = arena.clientWidth; AH = arena.clientHeight;
+    bg.width = Math.round(W * DPR); bg.height = Math.round(H * DPR); bgx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    fxc.width = Math.round(AW * DPR); fxc.height = Math.round(AH * DPR); fx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    // tâm đầu pháo = điểm (48,38) trong viewBox 96×54 của SVG (pháo nhỏ hơn trên điện thoại)
+    var a = arena.getBoundingClientRect(), t = turret.getBoundingClientRect();
+    gunScale = t.width / 96;
+    pivot = { x: t.left - a.left + 48 * gunScale, y: t.top - a.top + 38 * (t.height / 54) };
+    initStreaks();
+    S.items.forEach(sizeOf);
+  }
+
+  /* ======================================================== Màu (đọc từ token) */
+  var C = {};
+  function readColors() {
+    var cs = getComputedStyle(document.documentElement);
+    var v = function (n, f) { return cs.getPropertyValue(n).trim() || f; };
+    C = { accent: v('--accent', '#5e5ce6'), ok: v('--ok', '#15803d'), warn: v('--warn', '#b45309'), err: v('--err', '#be2a2a'),
+      text4: v('--text-4', '#74747e'), surface: v('--surface', '#fff'), onAccent: v('--on-accent', '#fff'),
+      dark: document.documentElement.getAttribute('data-theme') === 'dark' };
+  }
+  readColors();
+  new MutationObserver(readColors).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  /* ======================================================== Nhịp theo cấp */
+  function params(L) {
+    var fall = Math.max(3.5, 11 * Math.pow(0.92, L - 1));
+    var spawn = Math.max(0.6, 2.6 * Math.pow(0.9, L - 1));
+    var n = narrowMq.matches;
+    if (n) { fall *= 1.25; spawn *= 1.15; }
+    if (mode === 'meaning') { fall *= 1.3; spawn *= 1.2; }
+    return { fall: fall, spawn: spawn, max: Math.min(n ? 5 : 8, 3 + Math.ceil(L / 2)) };
+  }
+
+  /* ======================================================== Sinh từ */
+  function falling() { return S.items.filter(function (it) { return it.state === 'fall'; }); }
+  function pickEntry() {
+    if (!S.queue.length) { if (S.finite) return null; S.queue = shuffle(S.pool); }
+    // mỗi chữ cái đầu chỉ có một từ trên màn → gõ chữ đầu là khoá đúng một từ
+    var used = {}; falling().forEach(function (it) { used[it.e.key[0]] = 1; });
+    var recent = S.recent.slice(-Math.min(4, Math.max(0, S.pool.length - 1)));
+    var fb = -1;
+    for (var i = 0; i < S.queue.length; i++) {
+      var e = S.queue[i];
+      if (used[e.key[0]]) continue;
+      if (recent.indexOf(e.key) >= 0) { if (fb < 0) fb = i; continue; }
+      return S.queue.splice(i, 1)[0];
+    }
+    return fb >= 0 ? S.queue.splice(fb, 1)[0] : null;
+  }
+  function pickLane(lanes) {
+    var free = [];
+    for (var l = 0; l < lanes; l++) {
+      var newest = 1;
+      S.items.forEach(function (it) { if (it.lane === l) newest = Math.min(newest, it.y); });
+      if (newest > 0.28) free.push(l);
+    }
+    if (!free.length) return -1;
+    var pref = free.filter(function (l) { return l !== S.lastLane; });
+    var from = pref.length ? pref : free;
+    return from[Math.floor(Math.random() * from.length)];
+  }
+  function trySpawn() {
+    var p = params(S.level);
+    if (falling().length >= p.max) return false;
+    var lanes = narrowMq.matches ? LANES_NARROW : LANES_WIDE;
+    var lane = pickLane(lanes); if (lane < 0) return false;
+    var e = pickEntry(); if (!e) return false;
+    var x = Math.min(0.92, Math.max(0.08, (lane + 0.5 + (Math.random() - 0.5) * 0.5) / lanes));
+    var lenF = Math.min(1.5, 1 + 0.05 * Math.max(0, e.key.length - 5));
+    var el = document.createElement('div'); el.className = 'w';
+    var it = { id: S.nextId++, e: e, x: x, lane: lane, y: 0, fall: p.fall * lenF, state: 'fall', el: el, w: 0, h: 0, px: 0, py: 0, sig: '' };
+    wordsEl.appendChild(el);
+    S.items.push(it); S.lastLane = lane; S.recent.push(e.key); if (S.recent.length > 8) S.recent.shift();
+    paint(it, 0, false); sizeOf(it); place(it);
+    return true;
+  }
+
+  /* ======================================================== Vẽ một từ */
+  function paint(it, n, mark) {
+    var k = it.e.key, html;
+    if (mode === 'word') {
+      html = '<span class="w-word"><span class="done">' + esc(k.slice(0, n)) + '</span>' +
+        (mark && n < k.length ? '<span class="nx">' + esc(k[n]) + '</span>' + esc(k.slice(n + 1)) : esc(k.slice(n))) + '</span>' +
+        '<span class="w-sub">' + esc(it.e.m) + '</span>';
+    } else {
+      var mask = '';
+      for (var i = 0; i < k.length; i++) {
+        var ch = i < n || i === 0 ? k[i] : '·';
+        mask += mark && i === n ? '<span class="nx">' + esc(ch) + '</span>' : esc(ch);
+      }
+      html = '<span class="w-mean">' + esc(it.e.m) + '</span><span class="w-mask">' + mask + '</span>';
+    }
+    it.el.innerHTML = html;
+  }
+  // Thẻ vừa gõ đủ: mỗi chữ một <span class="ch"> để lúc nổ đo vị trí và tách thành mảnh.
+  // Kiểu Nhìn nghĩa: thay mặt nạ bằng chính từ tiếng Anh — khoảnh khắc "lộ đáp án".
+  function paintDying(it) {
+    var chars = it.e.key.split('').map(function (ch) { return '<span class="ch">' + esc(ch) + '</span>'; }).join('');
+    it.el.innerHTML = mode === 'word'
+      ? '<span class="w-word">' + chars + '</span><span class="w-sub">' + esc(it.e.m) + '</span>'
+      : '<span class="w-mean">' + esc(it.e.m) + '</span><span class="w-ans">' + chars + '</span>';
+  }
+  function sizeOf(it) { it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; }
+  function place(it) {
+    it.px = Math.min(Math.max(it.x * W - it.w / 2, 12), Math.max(12, W - it.w - 12));
+    it.py = -it.h + Math.min(1, it.y) * H;
+    var tf = 'translate3d(' + it.px.toFixed(1) + 'px,' + it.py.toFixed(1) + 'px,0)';
+    it.el.style.transform = tf; it.el.style.setProperty('--tf', tf);
+  }
+  function center(it) { return { x: it.px + it.w / 2, y: it.py + it.h / 2 }; }
+  function lowest() { var b = null; falling().forEach(function (it) { if (!b || it.y > b.y) b = it; }); return b; }
+
+  /* ======================================================== Gõ phím */
+  function typeChar(c) {
+    if (S.phase !== 'play') return;
+    if (c === ' ' && !S.buf) return;
+    if (!S.target) {
+      var best = null;
+      falling().forEach(function (it) { if (it.e.key[0] === c && (!best || it.y > best.y)) best = it; });
+      if (!best) return bad(c);
+      S.target = best; S.buf = c;
+    } else {
+      if (S.target.e.key[S.buf.length] !== c) return bad(c);
+      S.buf += c;
+    }
+    S.ok++;
+    var t = S.target;
+    if (S.buf === t.e.key) return complete(t);
+    fire(t, 'letter', c);
+    renderConsole(); hud();
+  }
+  var badTimer = 0;
+  function bad(c) {
+    S.bad++;
+    if (S.combo >= 2) replayCls($('comboBox'), 'is-break');
+    S.combo = 0; puff = 1;
+    renderConsole(c);
+    replayCls(consoleEl, 'is-err');
+    replayCls(gunEl, 'is-jam');
+    clearTimeout(badTimer); badTimer = setTimeout(function () { renderConsole(); }, 900);
+    hud();
+  }
+  function complete(t) {
+    S.combo++; S.maxCombo = Math.max(S.maxCombo, S.combo);
+    var pts = Math.round((10 * t.e.key.length + 5 * (S.level - 1)) * mult(S.combo));
+    S.score += pts; S.cleared++; S.nOk++;
+    S.chars += t.e.key.length + 1; S.hits.push({ t: S.clock, c: t.e.key.length + 1 });
+    // thẻ "nạp đầy": xanh, hiện đủ từ (kiểu Nhìn nghĩa: lộ đáp án) — tách từng chữ để lát nữa vỡ ra
+    t.state = 'dying'; t.sig = 'dying';
+    paintDying(t); sizeOf(t); place(t);
+    t.el.classList.add('is-hit');
+    S.target = null; S.buf = '';
+    chargeHold = 1;
+    var m = mult(S.combo);
+    fire(t, 'bolt', null, function () { explode(t, pts, m); });
+    logAdd(t.e, true);
+    replayCls($('gain'), 'go'); $('gain').textContent = '+' + pts;
+    if (!S.finite && S.cleared % PER_LEVEL === 0) { S.level++; levelUp(); }
+    renderConsole(); hud();
+  }
+  /* Nổ khi tia cuối tới nơi:
+     1. thẻ chớp trắng, phồng nhẹ rồi tan (CSS .is-blast)
+     2. từng chữ của từ tách ra thành mảnh, bay vọt lên rồi rơi theo đường cong, đổi dần sang màu xanh
+     3. viền thẻ loang ra hai lớp (theo đúng hình thẻ) + tia lửa dạng nét toả ra
+     4. "+điểm" (kèm hệ số combo nếu có) bay lên phía trên thẻ */
+  function explode(t, pts, m) {
+    var c = center(t), sr = sky.getBoundingClientRect();
+    var chars = t.el.querySelectorAll('.ch');
+    Array.prototype.forEach.call(chars, function (ch) {
+      var r = ch.getBoundingClientRect(), cs = getComputedStyle(ch);
+      if (!r.width || ch.textContent === ' ') return;
+      var s = document.createElement('span');
+      s.className = 'shard'; s.textContent = ch.textContent;
+      s.style.cssText = 'left:' + (r.left - sr.left) + 'px;top:' + (r.top - sr.top) + 'px;font:' + cs.fontWeight + ' ' + cs.fontSize + '/' + cs.lineHeight + ' ' + cs.fontFamily + ';letter-spacing:' + cs.letterSpacing;
+      shardsEl.appendChild(s);
+      // mảnh chữ toả NGANG rồi rơi xuống (chỉ nhích lên chút ít) — khoảng phía trên để dành cho "+điểm"
+      var dir = Math.max(-1, Math.min(1, (r.left + r.width / 2 - sr.left - c.x) / Math.max(24, t.w / 2)));
+      var dx = dir * (46 + Math.random() * 46) + (Math.random() - 0.5) * 16;
+      var up = 6 + Math.random() * 16;
+      var rot = dir * 40 + (Math.random() - 0.5) * 30;
+      var frames = reduce
+        ? [{ opacity: 1, color: cs.color }, { opacity: 0, color: C.ok }]
+        : [
+            { transform: 'translate(0,0) rotate(0deg)', color: cs.color, opacity: 1, easing: 'cubic-bezier(.15,.75,.35,1)' },
+            { transform: 'translate(' + (dx * 0.5).toFixed(1) + 'px,' + (-up).toFixed(1) + 'px) rotate(' + (rot * 0.45).toFixed(1) + 'deg)', color: C.ok, opacity: 1, offset: 0.3, easing: 'cubic-bezier(.55,0,.85,.4)' },
+            { transform: 'translate(' + dx.toFixed(1) + 'px,' + (74 - up).toFixed(1) + 'px) rotate(' + rot.toFixed(1) + 'deg) scale(.6)', color: C.ok, opacity: 0 }
+          ];
+      // fill 'both': trong lúc chờ (delay) mảnh vẫn mang màu chữ của thẻ, không lộ màu mặc định
+      s.animate(frames, { duration: reduce ? 320 : 760 + Math.random() * 160, delay: Math.abs(dir) * 36, fill: 'both' }).onfinish = function () { s.remove(); };
+    });
+    // viền thẻ loang ra (2 lớp cùng màu xanh) + tia lửa nét bắn ra từ mép thẻ
+    ripples.push({ x: t.px, y: t.py, w: t.w, h: t.h, t: 0, max: 420, grow: 24, color: C.ok, lw: 2.4, a: 0.9 });
+    ripples.push({ x: t.px, y: t.py, w: t.w, h: t.h, t: -80, max: 480, grow: 36, color: C.ok, lw: 1.2, a: 0.32 });
+    sparks(c.x, c.y, 14, t.w / 2 + 2, t.h / 2 + 2, [200, 400], [8, 15], 380, [C.ok, C.ok, C.accent]);
+    if (!reduce) shake = Math.max(shake, 0.5);
+    var p = document.createElement('div'); p.className = 'pts';
+    p.innerHTML = '+' + pts + (m > 1 ? '<em>×' + m.toLocaleString('vi-VN') + '</em>' : '');
+    p.style.left = c.x + 'px'; p.style.top = (t.py - 16) + 'px'; sky.appendChild(p);
+    setTimeout(function () { p.remove(); }, 1000);
+    t.el.classList.add('is-blast');
+    setTimeout(function () { removeItem(t); }, 220);
+  }
+  function removeItem(it) {
+    var i = S.items.indexOf(it); if (i >= 0) S.items.splice(i, 1);
+    it.el.remove();
+  }
+  function miss(it) {
+    var c = center(it);
+    removeItem(it);
+    S.lives = Math.max(0, S.lives - 1); S.nMiss++;
+    if (S.combo >= 2) replayCls($('comboBox'), 'is-break');
+    S.combo = 0;
+    if (!S.missed.some(function (m) { return m.key === it.e.key; })) S.missed.push(it.e);
+    S.queue.splice(Math.min(S.queue.length, 3 + Math.floor(Math.random() * 4)), 0, it.e); // quay lại sau 3–6 lượt
+    if (S.target === it) { S.target = null; S.buf = ''; renderConsole(); }
+    // phản hồi tại chỗ: tia nước đỏ + vạch đáy chớp + nhãn từ dưới vạch đáy + tim vỡ
+    splash(c.x, H);
+    replayCls($('ground'), 'is-hit');
+    var tag = document.createElement('div'); tag.className = 'miss-tag';
+    tag.innerHTML = ico('x') + esc(it.e.key) + '<span>· ' + esc(it.e.m) + '</span>';
+    tag.style.left = Math.min(Math.max(c.x, 90), AW - 90) + 'px';
+    deck.appendChild(tag); setTimeout(function () { tag.remove(); }, 2300);
+    $('sr').textContent = 'Lỡ ' + it.e.key + ': ' + it.e.m;
+    logAdd(it.e, false);
+    hud(true);
+    if (S.lives <= 0) end('lives');
+  }
+  function levelUp() {
+    var old = sky.querySelector('.banner'); if (old) old.remove();
+    var b = document.createElement('div'); b.className = 'banner';
+    b.innerHTML = '<span class="mark">' + ico('trend') + '</span><b>Cấp ' + S.level + '</b><span>Từ rơi nhanh hơn một chút</span>';
+    sky.appendChild(b); setTimeout(function () { b.remove(); }, 1900);
+    replayCls($('segs'), 'is-up');
+  }
+
+  /* ======================================================== Ô gõ (console) */
+  function renderConsole(badCh) {
+    var t = S.target, html;
+    if (S.phase === 'ready' || S.phase === 'over') html = '<span class="c-ph">Gõ chữ cái đầu của một từ để khoá…</span>';
+    else if (!t) html = '<span class="caret"></span><span class="c-ph">Gõ chữ cái đầu của một từ để khoá…</span>';
+    else {
+      var rest = mode === 'word' ? t.e.key.slice(S.buf.length) : t.e.key.slice(S.buf.length).replace(/[^ ]/g, '·');
+      html = '<span>' + esc(S.buf) + '</span><span class="caret"></span>' + (badCh ? '<span class="c-bad">' + esc(badCh) + '</span>' : '') + '<span class="c-ghost">' + esc(rest) + '</span>';
+    }
+    if (!t && badCh) html = '<span class="caret"></span><span class="c-bad">' + esc(badCh) + '</span><span class="c-ph"> không có từ nào bắt đầu bằng “' + esc(badCh) + '”</span>';
+    consoleEl.innerHTML = html;
+    consoleEl.parentNode.classList.toggle('is-lock', !!t);
+  }
+
+  /* ======================================================== Nhật ký "Vừa gặp" */
+  function feedItem(e, ok) {
+    var li = document.createElement('li');
+    li.className = 'fe ' + (ok ? 'is-ok' : 'is-miss');
+    li.innerHTML = '<span class="fe-ico">' + ico(ok ? 'check' : 'x') + '</span>' +
+      '<span class="fe-body"><b>' + esc(e.key) + '</b><span>' + esc(e.m) + '</span></span>' +
+      '<button class="icon-btn" aria-label="Nghe ' + esc(e.key) + '" title="Nghe">' + ico('speak') + '</button>';
+    li.querySelector('button').addEventListener('click', function () { say(e.key); });
+    return li;
+  }
+  function logAdd(e, ok) {
+    S.log.unshift({ e: e, ok: ok }); if (S.log.length > 40) S.log.pop();
+    var feed = $('feed'); feed.prepend(feedItem(e, ok));
+    while (feed.children.length > 40) feed.lastChild.remove();
+    $('feedEmpty').hidden = true;
+  }
+  function say(w) {
+    if (!('speechSynthesis' in window)) return;
+    speechSynthesis.cancel();
+    var u = new SpeechSynthesisUtterance(w); u.lang = 'en-US'; u.rate = 0.9; speechSynthesis.speak(u);
+  }
+
+  /* ======================================================== Chỉ số */
+  function wpmNow() { return S.clock >= 5000 ? Math.round(S.chars / 5 / (S.clock / 60000)) : null; }
+  function accNow() { var t = S.ok + S.bad; return t ? Math.round(S.ok / t * 100) : null; }
+  function hud(lostHeart) {
+    $('score').textContent = fmt(S.score); $('mScore').textContent = fmt(S.score);
+    var w = wpmNow(); $('wpm').textContent = w === null ? '—' : w; $('mWpm').textContent = w === null ? '—' : w;
+    var a = accNow(); $('acc').textContent = a === null ? '—' : a + '%'; $('accBar').style.width = (a || 0) + '%';
+    $('keys').textContent = S.ok + ' phím đúng · ' + S.bad + ' sai';
+    // kỷ lục
+    var beat = S.score > S.best, rec = $('rec');
+    rec.classList.toggle('is-beat', beat);
+    $('recBar').style.width = Math.min(100, S.score / S.best * 100) + '%';
+    $('recTxt').textContent = beat ? 'Vượt kỷ lục!' : 'Kỷ lục ' + fmt(S.best);
+    $('recPct').textContent = beat ? '+' + fmt(S.score - S.best) : 'còn ' + fmt(S.best - S.score + 1);
+    // combo
+    var m = mult(S.combo), dots = S.combo <= 0 ? 0 : S.combo >= 21 ? 5 : ((S.combo - 1) % 5) + 1;
+    $('combo').textContent = S.combo; $('mCombo').textContent = S.combo;
+    var mb = $('mult'); mb.textContent = '×' + m.toLocaleString('vi-VN'); mb.className = 'badge mult' + (m > 1 ? ' badge-warn' : '');
+    $('mMult').textContent = m > 1 ? ' ×' + m.toLocaleString('vi-VN') : '';
+    $('comboBox').classList.toggle('is-hot', m > 1);
+    Array.prototype.forEach.call($('pips').children, function (p, i) { p.classList.toggle('on', i < dots); });
+    // cấp
+    var segs = $('segs').children, on, total;
+    if (S.finite) {
+      total = S.pool.length;
+      var done = Math.max(0, total - S.queue.length - falling().length);
+      on = Math.round(done / Math.max(1, total) * PER_LEVEL);
+      $('lvlName').textContent = 'Ôn từ bị lỡ'; $('lvlMeta').textContent = done + '/' + total;
+    } else {
+      on = S.cleared % PER_LEVEL;
+      $('lvlName').textContent = 'Cấp ' + S.level; $('lvlMeta').textContent = on + '/' + PER_LEVEL + ' từ';
+    }
+    Array.prototype.forEach.call(segs, function (s, i) { s.classList.toggle('on', i < on); });
+    // tim
+    Array.prototype.forEach.call($('lives').children, function (h, i) {
+      h.classList.toggle('full', i < S.lives);
+      if (lostHeart && i === S.lives) replayCls(h, 'lost');
+    });
+    $('lives').setAttribute('aria-label', 'Còn ' + S.lives + ' trên ' + LIVES + ' mạng');
+    $('nOk').textContent = S.nOk; $('nMiss').textContent = S.nMiss;
+  }
+  function sampleSpark() {
+    var win = Math.min(10000, S.clock), from = S.clock - win, c = 0;
+    S.hits.forEach(function (h) { if (h.t > from) c += h.c; });
+    S.spark.push(win > 0 ? c / 5 / (win / 60000) : 0);
+    if (S.spark.length > 40) S.spark.shift();
+    var max = Math.max(40, Math.max.apply(null, S.spark)), n = S.spark.length;
+    var pts = S.spark.map(function (v, i) { return (n < 2 ? 0 : i / (n - 1) * 120).toFixed(1) + ',' + (28 - v / max * 24).toFixed(1); });
+    var svg = $('spark');
+    svg.querySelector('polyline').setAttribute('points', pts.join(' '));
+    svg.querySelector('path').setAttribute('d', n < 2 ? '' : 'M0,30 L' + pts.join(' L') + ' L120,30 Z');
+  }
+
+  /* ======================================================== Hiệu ứng (canvas) */
+  // Súng: nòng xoay quanh tâm đầu pháo; vòng nạp trên đầu pháo đầy dần theo số chữ đã gõ.
+  // Đạn: mỗi phím đúng bắn ra CHÍNH chữ cái đó (thẻ chữ nhỏ màu nhấn, vệt thuôn phía sau);
+  //      chữ cuối bắn TIA (viên dài màu xanh, có quầng) — tia tới nơi thì từ nổ (explode).
+  var aim = -Math.PI / 2, recoil = 0, puff = 0, shake = 0, chargeHold = 0, chargeVis = 0;
+  var bullets = [], parts = [], ripples = [], rings = [], flashes = [], streaks = [];
+  var BARREL = 33.5; // tâm đầu pháo → miệng nòng (đơn vị viewBox của SVG)
+  function clampAim(a) { return Math.min(-0.15, Math.max(-Math.PI + 0.15, a)); }
+  function muzzle() { var len = (BARREL - recoil * 4) * gunScale; return { x: pivot.x + Math.cos(aim) * len, y: pivot.y + Math.sin(aim) * len }; }
+  // đạn nhắm vào mép dưới giữa thẻ: bay từ dưới lên, không đè lên chữ trong thẻ
+  function hitPt(it) { return { x: it.px + it.w / 2, y: it.py + it.h - 3 }; }
+  function easeOut(u) { return 1 - (1 - u) * (1 - u); }
+  function fire(it, kind, ch, onArrive) {
+    var p = hitPt(it);
+    aim = clampAim(Math.atan2(p.y - pivot.y, p.x - pivot.x)); recoil = 1;
+    var m = muzzle(), dist = Math.hypot(p.x - m.x, p.y - m.y);
+    var dur = kind === 'bolt' ? Math.min(230, Math.max(110, dist / 2.2)) : Math.min(300, Math.max(140, dist / 1.5));
+    bullets.push({ kind: kind, ch: ch, x0: m.x, y0: m.y, x: m.x, y: m.y, x1: p.x, y1: p.y, t: 0, dur: dur, it: it, trail: [], done: onArrive });
+    flashes.push({ x: m.x, y: m.y, a: aim, t: 0, max: kind === 'bolt' ? 150 : 100, color: kind === 'bolt' ? C.ok : C.accent, big: kind === 'bolt' });
+  }
+  // tia lửa dạng nét toả đều quanh (x, y), bắt đầu trên elip bán trục rx × ry (= mép thẻ, không đè chữ)
+  function sparks(x, y, n, rx, ry, sp, len, life, pal) {
+    for (var i = 0; i < n; i++) {
+      var a = (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.5, s = sp[0] + Math.random() * (sp[1] - sp[0]);
+      parts.push({ kind: 'line', x: x + Math.cos(a) * rx, y: y + Math.sin(a) * ry, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+        life: life, max: life, len: len[0] + Math.random() * (len[1] - len[0]), w: 2, color: pal[i % pal.length] });
+    }
+  }
+  // từ rơi chạm đáy: giọt nước đỏ bắn lên + vòng loang dẹt
+  function splash(x, y) {
+    for (var i = 0; i < 16; i++) {
+      var a = -Math.PI * (0.12 + Math.random() * 0.76), s = 140 + Math.random() * 220;
+      parts.push({ kind: 'drop', x: x + (Math.random() - 0.5) * 24, y: y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 620, max: 620,
+        size: 1.6 + Math.random() * 2.2, color: i % 3 ? C.err : C.warn });
+    }
+    rings.push({ x: x, y: y, t: 0, max: 460, color: C.err, flat: 0.28 });
+    if (!reduce) shake = Math.max(shake, 0.7);
+  }
+  function initStreaks() {
+    streaks.length = 0;
+    var n = Math.round(W * H / 11000);
+    for (var i = 0; i < n; i++) streaks.push({ x: Math.random() * W, y: Math.random() * H, len: 8 + Math.random() * 18, v: 180 + Math.random() * 240 });
+  }
+  function updateFx(dt) {
+    var s = dt / 1000;
+    var focus = S.target || (S.phase === 'play' ? lowest() : null);
+    var want = -Math.PI / 2;
+    if (focus) { var fp = hitPt(focus); want = clampAim(Math.atan2(fp.y - pivot.y, fp.x - pivot.x)); }
+    aim += (want - aim) * Math.min(1, dt / 70);
+    recoil = Math.max(0, recoil - dt / 120); puff = Math.max(0, puff - dt / 380); shake = Math.max(0, shake - dt / 160);
+    chargeHold = Math.max(0, chargeHold - dt / 320);
+    for (var i = bullets.length - 1; i >= 0; i--) {
+      var b = bullets[i];
+      b.t += dt;
+      if (b.it && S.items.indexOf(b.it) >= 0) { var p = hitPt(b.it); b.x1 = p.x; b.y1 = p.y; }
+      var u = Math.min(1, b.t / b.dur), e = easeOut(u);
+      b.trail.push({ x: b.x, y: b.y }); if (b.trail.length > (b.kind === 'bolt' ? 9 : 6)) b.trail.shift();
+      b.x = b.x0 + (b.x1 - b.x0) * e; b.y = b.y0 + (b.y1 - b.y0) * e;
+      if (u >= 1) {
+        bullets.splice(i, 1);
+        if (b.kind === 'bolt') { if (b.done) b.done(); }
+        else {
+          // chữ trúng thẻ: vài tia nhỏ + viền thẻ loé, khung ngắm siết lại
+          sparks(b.x1, b.y1, 5, 2, 2, [90, 200], [4, 8], 240, [C.accent]);
+          if (b.it && b.it.state === 'fall' && S.items.indexOf(b.it) >= 0) replayCls(b.it.el, 'is-struck');
+        }
+      }
+    }
+    for (var j = parts.length - 1; j >= 0; j--) {
+      var q = parts[j]; q.life -= dt;
+      if (q.life <= 0) { parts.splice(j, 1); continue; }
+      if (q.kind === 'drop') q.vy += 820 * s; else { q.vx *= 1 - 3 * s; q.vy *= 1 - 3 * s; }
+      q.x += q.vx * s; q.y += q.vy * s;
+    }
+    [ripples, rings, flashes].forEach(function (list) {
+      for (var k = list.length - 1; k >= 0; k--) { list[k].t += dt; if (list[k].t >= list[k].max) list.splice(k, 1); }
+    });
+    if (!reduce && S.phase !== 'pause') streaks.forEach(function (r) { r.y += r.v * s; if (r.y - r.len > H) { r.y = -r.len; r.x = Math.random() * W; } });
+  }
+  function drawBg() {
+    bgx.clearRect(0, 0, W, H);
+    // mưa nền rất nhạt — dấu nhận diện "Mưa từ"
+    bgx.strokeStyle = C.accent; bgx.globalAlpha = C.dark ? 0.16 : 0.1; bgx.lineWidth = 1; bgx.lineCap = 'round';
+    bgx.beginPath();
+    streaks.forEach(function (r) { bgx.moveTo(r.x, r.y - r.len); bgx.lineTo(r.x - r.len * 0.12, r.y); });
+    bgx.stroke();
+    // tia ngắm tới từ đang khoá
+    if (S.target && S.items.indexOf(S.target) >= 0) {
+      var c = hitPt(S.target), m = muzzle();
+      bgx.globalAlpha = 0.4; bgx.strokeStyle = S.target.y > 0.78 ? C.err : C.accent; bgx.lineWidth = 1.5;
+      bgx.setLineDash([4, 6]); bgx.beginPath(); bgx.moveTo(m.x, m.y); bgx.lineTo(c.x, c.y); bgx.stroke(); bgx.setLineDash([]);
+    }
+    bgx.globalAlpha = 1;
+  }
+  function rrect(ctx, x, y, w, h, r) {
+    ctx.beginPath(); ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  function drawFx() {
+    fx.clearRect(0, 0, AW, AH);
+    fx.lineCap = 'round'; fx.lineJoin = 'round';
+    // viền thẻ loang ra (đúng hình thẻ bo góc)
+    ripples.forEach(function (r) {
+      if (r.t < 0) return;
+      var u = r.t / r.max, g = easeOut(u) * r.grow;
+      fx.globalAlpha = (1 - u) * r.a; fx.strokeStyle = r.color; fx.lineWidth = r.lw * (1 - u) + 0.5;
+      rrect(fx, r.x - g, r.y - g, r.w + 2 * g, r.h + 2 * g, 10 + g); fx.stroke();
+    });
+    rings.forEach(function (r) {
+      var u = r.t / r.max, rad = 10 + u * 70;
+      fx.globalAlpha = (1 - u) * 0.8; fx.strokeStyle = r.color; fx.lineWidth = 3 * (1 - u) + 1;
+      fx.beginPath();
+      if (r.flat) fx.ellipse(r.x, r.y, rad, rad * r.flat, 0, 0, Math.PI * 2); else fx.arc(r.x, r.y, rad, 0, Math.PI * 2);
+      fx.stroke();
+    });
+    parts.forEach(function (p) {
+      var k = Math.max(0, p.life / p.max);
+      fx.globalAlpha = k;
+      if (p.kind === 'line') {
+        var v = Math.hypot(p.vx, p.vy) || 1, l = p.len * (0.4 + 0.6 * k);
+        fx.strokeStyle = p.color; fx.lineWidth = p.w * (0.5 + 0.5 * k);
+        fx.beginPath(); fx.moveTo(p.x, p.y); fx.lineTo(p.x - p.vx / v * l, p.y - p.vy / v * l); fx.stroke();
+      } else {
+        fx.fillStyle = p.color; fx.beginPath(); fx.arc(p.x, p.y, p.size, 0, Math.PI * 2); fx.fill();
+      }
+    });
+    // đạn
+    bullets.forEach(function (b) {
+      var bolt = b.kind === 'bolt', col = bolt ? C.ok : C.accent, n = b.trail.length;
+      // vệt thuôn dần phía sau
+      fx.strokeStyle = col;
+      for (var i = 1; i < n; i++) {
+        var k = i / n;
+        fx.globalAlpha = 0.45 * k; fx.lineWidth = (bolt ? 5 : 3) * k;
+        fx.beginPath(); fx.moveTo(b.trail[i - 1].x, b.trail[i - 1].y); fx.lineTo(b.trail[i].x, b.trail[i].y); fx.stroke();
+      }
+      if (n) { fx.globalAlpha = 0.5; fx.lineWidth = bolt ? 5 : 3; fx.beginPath(); fx.moveTo(b.trail[n - 1].x, b.trail[n - 1].y); fx.lineTo(b.x, b.y); fx.stroke(); }
+      fx.globalAlpha = 1;
+      if (bolt) {
+        // tia cuối: viên dài màu xanh có quầng, lõi trắng, hướng theo đường bay
+        fx.save(); fx.translate(b.x, b.y); fx.rotate(Math.atan2(b.y1 - b.y0, b.x1 - b.x0));
+        fx.shadowColor = col; fx.shadowBlur = 16;
+        fx.fillStyle = col; rrect(fx, -18, -4, 24, 8, 4); fx.fill();
+        fx.shadowBlur = 0; fx.fillStyle = '#fff'; rrect(fx, -12, -1.3, 16, 2.6, 1.3); fx.fill();
+        fx.restore();
+      } else {
+        // đạn = chữ cái vừa gõ, trong thẻ nhỏ màu nhấn (phóng to dần khi rời nòng)
+        var sc = Math.min(1, 0.55 + (b.t / b.dur) * 2.2), w = 16 * sc, h = 18 * sc;
+        fx.fillStyle = col; rrect(fx, b.x - w / 2, b.y - h / 2, w, h, 4.5 * sc); fx.fill();
+        fx.fillStyle = C.onAccent; fx.font = '600 ' + (11.5 * sc).toFixed(1) + 'px Inter, system-ui, sans-serif';
+        fx.textAlign = 'center'; fx.textBaseline = 'middle';
+        fx.fillText(b.ch, b.x, b.y + 0.5);
+      }
+    });
+    // chớp lửa miệng nòng: hình thoi nhọn hướng theo nòng + lõi trắng
+    flashes.forEach(function (f) {
+      var u = f.t / f.max, L = (f.big ? 20 : 13) * (1 - u * 0.4), Wd = (f.big ? 7 : 5) * (1 - u);
+      fx.save(); fx.translate(f.x, f.y); fx.rotate(f.a);
+      fx.globalAlpha = 1 - u; fx.fillStyle = f.color;
+      fx.beginPath(); fx.moveTo(0, -Wd); fx.lineTo(L, 0); fx.lineTo(0, Wd); fx.lineTo(-3, 0); fx.closePath(); fx.fill();
+      fx.globalAlpha = (1 - u) * 0.9; fx.fillStyle = '#fff';
+      fx.beginPath(); fx.arc(1, 0, Wd * 0.45, 0, Math.PI * 2); fx.fill();
+      fx.restore();
+    });
+    // gõ sai: khói đỏ nhỏ ở miệng nòng
+    var m = muzzle();
+    if (puff > 0) {
+      fx.globalAlpha = puff * 0.5; fx.fillStyle = C.err;
+      for (var i2 = 0; i2 < 3; i2++) { fx.beginPath(); fx.arc(m.x + (i2 - 1) * 6 * (1.4 - puff), m.y - (1 - puff) * 14 - i2 * 3, 3 + (1 - puff) * 5, 0, Math.PI * 2); fx.fill(); }
+    }
+    fx.globalAlpha = 1;
+    // nòng (SVG) xoay theo mục tiêu + giật lùi khi bắn
+    barrel.setAttribute('transform', 'rotate(' + ((aim + Math.PI / 2) * 180 / Math.PI).toFixed(2) + ' 48 38) translate(0 ' + (recoil * 4).toFixed(2) + ')');
+    // vòng nạp: tỉ lệ chữ đã gõ của từ đang khoá; gõ đủ thì đầy + xanh trong chốc lát
+    var goal = Math.max(S.target ? S.buf.length / S.target.e.key.length : 0, chargeHold);
+    chargeVis += (goal - chargeVis) * 0.35;
+    chargeEl.style.strokeDasharray = (chargeVis * 100).toFixed(1) + ' 100';
+    chargeEl.style.opacity = chargeVis > 0.02 ? 1 : 0;
+    gunEl.classList.toggle('is-fire', chargeHold > 0);
+    var o = shake > 0 ? { x: (Math.random() - 0.5) * shake * 4, y: (Math.random() - 0.5) * shake * 4 } : null;
+    wordsEl.style.transform = o ? 'translate(' + o.x.toFixed(1) + 'px,' + o.y.toFixed(1) + 'px)' : '';
+  }
+
+  /* ======================================================== Máy tự chơi (demo) */
+  function botStep(dt) {
+    S.botT -= dt; if (S.botT > 0) return;
+    S.botT = 150 + Math.random() * 130;
+    var t = S.target;
+    if (!t) {
+      var c = falling().filter(function (it) { return it.id !== S.botSkip && it.y > 0.1; }).sort(function (a, b) { return b.y - a.y; });
+      if (!c.length) return;
+      t = c[0];
+      if (Math.random() < 0.1 && t.y < 0.45) { S.botSkip = t.id; return; } // cố ý để rơi để minh hoạ phần "lỡ"
+      return typeChar(t.e.key[0]);
+    }
+    if (Math.random() < 0.05) return typeChar('qxz'[Math.floor(Math.random() * 3)]);
+    typeChar(t.e.key[S.buf.length]);
+  }
+
+  /* ======================================================== Vòng lặp */
+  var last = performance.now();
+  function frame(now) {
+    var dt = Math.min(50, Math.max(0, now - last)); last = now;
+    if (S.phase === 'count') {
+      S.cd -= dt;
+      var n = Math.max(1, Math.ceil(S.cd / 600));
+      if (S.cd <= 0) { S.phase = 'play'; $('ovCount').hidden = true; app.classList.add('is-playing'); renderConsole(); }
+      else if (String(n) !== $('count').textContent) { $('count').textContent = n; replayCls($('count'), 'count'); }
+    }
+    if (S.phase === 'play') {
+      S.clock += dt;
+      var fl = falling();
+      for (var i = 0; i < fl.length; i++) {
+        var it = fl[i]; it.y += dt / 1000 / it.fall;
+        if (it.y >= 1) { miss(it); if (S.phase !== 'play') break; }
+      }
+      if (S.phase === 'play' && S.finite && !S.items.length && !S.queue.length) end('done');
+      if (S.phase === 'play') {
+        S.nextSpawn -= dt;
+        if (S.nextSpawn <= 0) S.nextSpawn = trySpawn() ? params(S.level).spawn * 1000 : 250;
+        S.sparkT += dt; if (S.sparkT >= 1000) { S.sparkT -= 1000; sampleSpark(); hud(); }
+        if (S.bot) botStep(dt);
+      }
+    }
+    // bố trí + trạng thái từng từ (ghi thẳng DOM, không dựng lại)
+    var low = S.target ? null : lowest(), deepest = 0;
+    S.items.forEach(function (it) {
+      if (it.state === 'fall') deepest = Math.max(deepest, it.y);
+      var isT = S.target === it, isN = it === low && S.phase === 'play';
+      var n = isT ? S.buf.length : 0, sig = n + '|' + (isT || isN);
+      if (it.state === 'fall' && sig !== it.sig) { it.sig = sig; paint(it, n, isT || isN); sizeOf(it); }
+      place(it);
+      it.el.classList.toggle('is-target', isT);
+      it.el.classList.toggle('is-next', isN);
+      it.el.classList.toggle('is-dim', !!S.target && !isT && it.state === 'fall');
+      it.el.classList.toggle('is-danger', it.state === 'fall' && it.y > 0.78);
+    });
+    sky.style.setProperty('--danger', Math.min(1, Math.max(0, (deepest - 0.55) / 0.4)).toFixed(2));
+    updateFx(dt); drawBg(); drawFx();
+    requestAnimationFrame(frame);
+  }
+
+  /* ======================================================== Pha chơi */
+  function countdown() {
+    S.phase = 'count'; S.cd = COUNT_MS; $('count').textContent = '3'; $('ovCount').hidden = false;
+    app.classList.remove('is-paused');
+  }
+  function start(bot) {
+    S.bot = !!bot;
+    $('ovReady').hidden = true;
+    kb.focus();
+    countdown();
+  }
+  function pause() {
+    if (S.phase !== 'play' && S.phase !== 'count') return;
+    S.phase = 'pause'; app.classList.add('is-paused'); app.classList.remove('is-playing');
+    $('ovCount').hidden = true;
+    var w = wpmNow(), a = accNow();
+    $('pStats').innerHTML = [[fmt(S.score), 'điểm'], [S.cleared, 'từ'], [w === null ? '—' : w, 'WPM'], [a === null ? '—' : a + '%', 'chính xác']]
+      .map(function (p) { return '<div><b>' + p[0] + '</b><span>' + p[1] + '</span></div>'; }).join('');
+    var pf = $('pFeed'); pf.innerHTML = '';
+    S.log.slice(0, 6).forEach(function (l) { pf.appendChild(feedItem(l.e, l.ok)); });
+    pf.parentNode.hidden = !S.log.length;
+    $('ovPause').hidden = false;
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+  }
+  function resume() {
+    if (S.phase !== 'pause') return;
+    $('ovPause').hidden = true; kb.focus(); countdown();
+  }
+  function end(reason) {
+    if (S.phase === 'over') return;
+    S.phase = 'over'; S.ended = reason; S.target = null; S.buf = '';
+    app.classList.remove('is-playing', 'is-paused');
+    $('ovPause').hidden = true; $('ovCount').hidden = true;
+    renderConsole();
+    var w = wpmNow(), a = accNow(), sec = Math.round(S.clock / 1000);
+    var title = { lives: 'Hết mạng', done: 'Đã ôn hết danh sách', quit: 'Đã dừng giữa chừng' }[reason];
+    var rec = S.finite ? '' : S.score > S.best
+      ? '<span class="badge badge-warn over-rec"><i data-ico="sparkle"></i> Kỷ lục mới · +' + fmt(S.score - S.best) + '</span>'
+      : '<span class="badge over-rec">Kỷ lục ' + fmt(S.best) + ' · còn ' + fmt(S.best - S.score + 1) + ' điểm nữa là phá</span>';
+    var missed = S.missed.length
+      ? '<div class="over-missed"><span class="lbl">Từ bị lỡ (' + S.missed.length + ')</span><ul class="mlist">' +
+        S.missed.slice(0, 12).map(function (e) { return '<li><b>' + esc(e.key) + '</b><span>' + esc(e.m) + '</span></li>'; }).join('') + '</ul></div>'
+      : '<div style="height:18px"></div>';
+    var actions = S.missed.length
+      ? '<button class="btn btn-primary btn-lg" id="btnReview"><i data-ico="repeat"></i> Ôn ' + S.missed.length + ' từ bị lỡ <span class="kbd">Enter</span></button><button class="btn btn-lg" id="btnAgain"><i data-ico="refresh"></i> Chơi lại</button>'
+      : '<button class="btn btn-primary btn-lg" id="btnAgain"><i data-ico="refresh"></i> Chơi lại <span class="kbd">Enter</span></button>';
+    $('overBody').innerHTML =
+      '<span class="sheet-kicker" style="justify-content:center">' + title + ' · IELTS Band 7 · ' + (mode === 'word' ? 'Nhìn chữ' : 'Nhìn nghĩa') + '</span>' +
+      '<div class="over-score">' + fmt(S.score) + '</div><div class="over-unit">điểm</div>' + rec +
+      '<div class="tiles"><div><b>' + (w === null ? '—' : w) + '</b><span>WPM</span></div><div><b>' + (a === null ? '—' : a + '%') + '</b><span>Chính xác</span></div><div><b>' + S.cleared + '</b><span>Từ đã gõ</span></div></div>' +
+      '<div class="subline"><span>Combo cao nhất <b>' + S.maxCombo + '</b></span><span>Cấp <b>' + S.level + '</b></span><span>Thời gian <b>' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + '</b></span></div>' +
+      missed + '<div class="sheet-actions">' + actions + '<a class="btn btn-lg btn-ghost" href="../index.html">Đổi bộ từ</a></div>';
+    if (window.EMHydrate) window.EMHydrate();
+    var rv = $('btnReview'), ag = $('btnAgain');
+    if (rv) rv.addEventListener('click', function () { restart(S.missed.slice(), true); });
+    if (ag) ag.addEventListener('click', function () { restart(WORDS, false); });
+    $('ovOver').hidden = false;
+  }
+  function restart(pool, finite) {
+    var bot = S.bot;
+    S.items.forEach(function (it) { it.el.remove(); });
+    bullets.length = 0; parts.length = 0; rings.length = 0; ripples.length = 0; flashes.length = 0;
+    shardsEl.innerHTML = ''; chargeHold = 0;
+    S = fresh(pool, finite); S.bot = bot;
+    $('feed').innerHTML = ''; $('feedEmpty').hidden = false;
+    $('ovOver').hidden = true; $('spark').querySelector('polyline').setAttribute('points', ''); $('spark').querySelector('path').setAttribute('d', '');
+    hud(); kb.focus(); countdown();
+  }
+  function primaryOver() { var b = $('btnReview') || $('btnAgain'); if (b) b.click(); }
+
+  /* ======================================================== Sự kiện */
+  // Giữ focus ở ô gõ ẩn (mất focus = tự tạm dừng) — bấm nút vẫn chạy bình thường
+  app.addEventListener('mousedown', function (e) { if (e.target !== kb && !e.target.closest('a')) e.preventDefault(); });
+  kb.addEventListener('input', function () {
+    var v = kb.value.toLowerCase(); kb.value = '';
+    if (S.bot) return;
+    for (var i = 0; i < v.length; i++) if (/[a-z' -]/.test(v[i])) typeChar(v[i]);
+  });
+  kb.addEventListener('keydown', function (e) {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); if (S.phase === 'pause') resume(); else pause(); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (S.phase === 'ready') start(false);
+      else if (S.phase === 'pause') resume();
+      else if (S.phase === 'over') primaryOver();
+      else if (S.phase === 'play' && S.target && !S.bot) { S.target = null; S.buf = ''; renderConsole(); }
+    } else if (e.key === 'Backspace' && S.phase === 'play' && S.buf && !S.bot) {
+      e.preventDefault();
+      S.buf = S.buf.slice(0, -1); if (!S.buf) S.target = null; renderConsole();
+    }
+  });
+  window.addEventListener('blur', function () { if (!S.bot) pause(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) pause(); });
+  $('btnGo').addEventListener('click', function () { start(false); });
+  $('btnDemo').addEventListener('click', function () { start(true); });
+  $('btnPause').addEventListener('click', function () { if (S.phase === 'pause') resume(); else pause(); });
+  $('btnResume').addEventListener('click', resume);
+  $('btnQuit').addEventListener('click', function () { end('quit'); });
+  sky.addEventListener('click', function () { kb.focus(); });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-mode]'), function (b) {
+    b.addEventListener('click', function () { setMode(b.dataset.mode); });
+  });
+  function setMode(m) {
+    mode = m;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-mode]'), function (b) {
+      var on = b.dataset.mode === m; b.classList.toggle('is-active', on); b.setAttribute('aria-checked', on);
+    });
+    $('modeBadge').textContent = m === 'word' ? 'Nhìn chữ' : 'Nhìn nghĩa';
+    S.items.forEach(function (it) { it.sig = ''; });
+  }
+  new ResizeObserver(measure).observe(arena);
+
+  /* ======================================================== Khởi động */
+  setMode(mode); measure(); hud(); renderConsole(); kb.focus();
+  requestAnimationFrame(frame);
+  var st = qs.get('state');
+  if (qs.get('demo') === '1' || st === 'pause') start(true);
+  if (st === 'pause') setTimeout(pause, 9000);
+  if (st === 'over') {
+    // dữ liệu mẫu để xem nhanh màn kết thúc
+    $('ovReady').hidden = true;
+    Object.assign(S, { phase: 'play', lives: 0, score: 1385, cleared: 27, level: 3, clock: 118000, chars: 216, ok: 214, bad: 11, maxCombo: 14, nOk: 27, nMiss: 5,
+      missed: [WORDS[5], WORDS[12], WORDS[18], WORDS[30], WORDS[37]] });
+    S.missed.forEach(function (e) { logAdd(e, false); });
+    hud(); end('lives');
+  }
+})();
+</script>
+</body>
+</html>
