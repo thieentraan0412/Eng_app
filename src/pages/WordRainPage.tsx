@@ -234,7 +234,7 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
   if (step === 'play' && launch) return <RainStage key={round} launch={launch} onEnd={onEnd} />
 
   return (
-    <div className="page wr-page">
+    <div className={`page wr-page${step === 'setup' ? ' is-setup' : ''}`}>
       <h1 className="page-title">Mưa từ</h1>
       <p className="page-sub">Gõ từ tiếng Anh trước khi chúng rơi chạm đáy. Để rơi từ nào, game nhắc lại từ đó cho bạn học.</p>
       {step === 'result' && summary && launch ? (

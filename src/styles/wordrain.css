@@ -69,8 +69,33 @@ body.wr-focus .app-root .content {
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 8px;
 }
-.wr-choice,
-.wr-mode {
+.wr-h-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.wr-h-row .wr-h {
+  margin: 0;
+}
+.wr-filter {
+  width: min(220px, 55%);
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
+}
+.wr-filter:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: var(--ring);
+}
+.wr-choice {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -85,12 +110,10 @@ body.wr-focus .app-root .content {
   font: inherit;
   transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
 }
-.wr-choice:hover,
-.wr-mode:hover {
+.wr-choice:hover {
   background: var(--surface-hover);
 }
-.wr-choice.is-on,
-.wr-mode.is-on {
+.wr-choice.is-on {
   border-color: var(--primary);
   background: var(--primary-tint);
   box-shadow: var(--ring);
@@ -108,49 +131,113 @@ body.wr-focus .app-root .content {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* thẻ kiểu chơi: minh hoạ từ đang rơi + mô tả; tuỳ chọn của kiểu nằm trong thẻ đang chọn */
 .wr-modes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
+  align-items: start;
 }
-.wr-mode b {
+.wr-mode {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.wr-mode.is-on {
+  border-color: var(--primary);
+  background: var(--primary-tint);
+  box-shadow: var(--ring);
+}
+.wr-mode-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wr-mode:not(.is-on) .wr-mode-pick:hover {
+  background: var(--surface-hover);
+}
+.wr-mode-pick b {
   font-size: 0.95rem;
   font-weight: 650;
 }
-.wr-mode span {
+.wr-mode-desc {
   font-size: 0.82rem;
   color: var(--text-soft);
   line-height: 1.4;
 }
-/* tốc độ rơi / số mạng: nhãn bên trái, nút chọn dạng phân đoạn bên phải */
-.wr-seg-row {
+.wr-mode-opts {
+  padding: 10px 12px 12px;
+  border-top: 1px dashed color-mix(in srgb, var(--primary) 35%, var(--border));
+}
+/* ô minh hoạ "bầu trời" với một từ đang rơi */
+.wr-demo {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  height: 78px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: linear-gradient(180deg, var(--primary-tint), transparent 80%), var(--surface-2);
+}
+.wr-demo-item {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 14px;
-  margin-top: 14px;
+  gap: 1px;
+  padding: 0.28rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  font-size: 1.08rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.wr-demo-item .wr-sub {
+  font-size: 0.72rem;
+}
+.wr-demo-item .wr-mean {
+  font-size: 0.92rem;
+}
+.wr-demo-item .wr-mask {
+  font-size: 0.85rem;
+}
+
+/* độ khó: tốc độ rơi + số mạng cạnh nhau khi đủ chỗ */
+.wr-diff {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px 18px;
+}
+.wr-diff-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 .wr-seg-label {
-  flex: 0 0 96px;
-  font-size: 0.88rem;
+  font-size: 0.85rem;
   font-weight: 600;
   color: var(--text-soft);
-}
-.wr-seg {
-  flex: 1;
-  max-width: 420px;
 }
 .wr-seg .tab {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.wr-seg-note {
-  margin-top: 8px;
-}
-.wr-opts {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 14px;
 }
 .wr-opt {
   display: inline-flex;
@@ -161,6 +248,7 @@ body.wr-focus .app-root .content {
   cursor: pointer;
 }
 .wr-opt input {
+  flex: none;
   width: 16px;
   height: 16px;
   accent-color: var(--primary);
@@ -189,37 +277,141 @@ body.wr-focus .app-root .content {
   flex-wrap: wrap;
   gap: 8px;
 }
-.wr-start {
-  display: flex;
-  flex-direction: column;
+
+/* bố cục màn chọn: 1 cột (khung "Bắt đầu" dính đáy) → 2 cột khi khung trang đủ rộng */
+.wr-page.is-setup {
+  max-width: 1060px;
+  container-type: inline-size;
+}
+.wr-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 18px;
+  align-items: start;
+}
+.wr-setup-main {
+  min-width: 0;
+}
+.wr-launch {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'best speak'
+    'err err'
+    'btn btn';
   align-items: center;
-  gap: 10px;
-  margin: 20px 0 22px;
+  gap: 8px 12px;
+  padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: var(--surface);
+  /* Chrome dính "bottom: 0" ở mép trong padding của vùng cuộn (.content) nên dưới thanh còn hở
+     một khe bằng padding đáy (1,4–2,4rem) — bóng đặc thứ hai cùng màu nền lấp khe đó */
+  box-shadow:
+    0 -8px 24px -12px rgba(16, 24, 40, 0.25),
+    0 3rem 0 0 var(--surface);
 }
-.wr-start .alert {
-  width: 100%;
-}
-.wr-start-btn {
-  min-width: 240px;
-  height: 46px;
-  font-size: 1rem;
-}
-.wr-start .wr-note {
-  margin: 0;
+.wr-launch-sum,
+.wr-launch-keys,
+.wr-launch-more {
+  display: none;
 }
 .wr-best {
+  grid-area: best;
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
+  min-width: 0;
   font-size: 0.9rem;
   color: var(--text-soft);
 }
 .wr-best .ico {
   color: var(--warn);
+  fill: currentColor;
 }
 .wr-best b {
   color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+.wr-launch-err {
+  grid-area: err;
+}
+.wr-launch-speak {
+  grid-area: speak;
+  font-size: 0.85rem;
+}
+.wr-start-btn {
+  grid-area: btn;
+  width: 100%;
+  height: 46px;
+  font-size: 1rem;
+}
+.wr-launch-keys {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.wr-launch-keys kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 0.72rem;
+  color: var(--text-soft);
+  background: var(--surface-2);
+}
+@container (min-width: 820px) {
+  .wr-setup {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+  .wr-launch {
+    top: 16px;
+    bottom: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 18px;
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-sm);
+  }
+  .wr-launch-sum {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .wr-launch-sum b {
+    font-size: 1rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+  .wr-launch-sum span {
+    font-size: 0.84rem;
+    color: var(--text-soft);
+  }
+  .wr-launch-keys {
+    display: block;
+    text-align: center;
+  }
+  .wr-launch-more {
+    display: inline;
+  }
+}
+@container (max-width: 600px) {
+  .wr-modes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wr-choices {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
 }
 .wr-recent {
   list-style: none;
@@ -300,10 +492,54 @@ body.wr-focus .app-root .content {
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
+.wr-stat.is-wpm b {
+  min-width: 2ch;
+}
+/* tiến độ lên cấp: "Cấp 3 · 4/10 từ" + thanh dày bo tròn (thay thanh 3px không nhãn) */
+.wr-lvl {
+  flex: 0 1 220px;
+  min-width: 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.wr-lvl-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.wr-lvl-top b {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.wr-lvl-top span {
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.wr-lvl-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+  overflow: hidden;
+}
+.wr-lvl-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 0.25s ease-out;
+}
+/* combo: số từ liên tiếp, hệ số điểm và 5 chấm tới bậc hệ số kế tiếp */
 .wr-combo {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.4rem;
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--border);
@@ -314,6 +550,10 @@ body.wr-focus .app-root .content {
   opacity: 0.45;
   transition: opacity 0.15s, color 0.15s, background 0.15s, border-color 0.15s;
 }
+.wr-combo b {
+  min-width: 1ch;
+  font-weight: 700;
+}
 .wr-combo.is-on {
   opacity: 1;
   color: var(--text-soft);
@@ -323,9 +563,43 @@ body.wr-focus .app-root .content {
   border-color: color-mix(in srgb, var(--warn) 45%, transparent);
   background: color-mix(in srgb, var(--warn) 10%, transparent);
 }
+.wr-combo.is-break {
+  animation: wr-break 0.5s ease-out;
+}
+@keyframes wr-break {
+  0%,
+  40% {
+    opacity: 1;
+    color: var(--danger);
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+}
 .wr-combo .ico {
   width: 15px;
   height: 15px;
+}
+.wr-combo-mult {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  font-size: 0.78rem;
+  font-weight: 750;
+}
+.wr-combo-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+.wr-combo-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.22;
+  transition: opacity 0.15s;
+}
+.wr-combo-dots i.is-on {
+  opacity: 1;
 }
 .wr-lives {
   display: inline-flex;
@@ -341,6 +615,28 @@ body.wr-focus .app-root .content {
   color: var(--danger);
   fill: currentColor;
 }
+/* tim vừa mất: phồng đỏ rồi xẹp thành tim rỗng */
+.wr-lives .ico.is-lost {
+  animation: wr-heart-lost 0.6s ease-out;
+}
+@keyframes wr-heart-lost {
+  0% {
+    color: var(--danger);
+    fill: var(--danger);
+    transform: scale(1.45);
+  }
+  45% {
+    color: var(--danger);
+    fill: transparent;
+    transform: scale(0.8) rotate(-12deg);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.wr-lives.is-hurt {
+  animation: wr-shake 0.32s;
+}
 .wr-lives {
   align-items: center;
 }
@@ -355,25 +651,15 @@ body.wr-focus .app-root .content {
   display: inline-flex;
   gap: 6px;
 }
-.wr-progress {
-  height: 3px;
-  background: var(--surface-2);
-}
-.wr-progress span {
-  display: block;
-  height: 100%;
-  background: var(--primary);
-  transition: width 0.18s ease-out;
-}
 
+/* --wr-base: chiều cao dải bệ pháo ở đáy (RainStage đọc biến này để tính đường rơi) */
 .wr-field {
+  --wr-base: 54px;
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background:
-    linear-gradient(180deg, var(--primary-tint), transparent 45%),
-    repeating-linear-gradient(90deg, transparent 0 calc(20% - 1px), color-mix(in srgb, var(--border) 55%, transparent) calc(20% - 1px) 20%);
+  background: linear-gradient(180deg, var(--primary-tint), transparent 45%);
   user-select: none;
 }
 .wr-item {
@@ -394,10 +680,20 @@ body.wr-focus .app-root .content {
   font-weight: 600;
   letter-spacing: 0.01em;
   white-space: nowrap;
-  transition: border-color 0.12s, background-color 0.12s, box-shadow 0.12s;
+  transition: border-color 0.12s, background-color 0.12s, box-shadow 0.12s, opacity 0.12s;
 }
 .wr-typed {
   color: var(--primary);
+}
+/* chữ cần gõ tiếp theo trên từ đang nhắm (mắt không phải nhìn xuống ô gõ) */
+.wr-nextch {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+/* đang gõ dở: các từ không khớp lùi lại phía sau */
+.wr-item.is-dim {
+  opacity: 0.45;
 }
 /* nghĩa tiếng Việt dưới từ (tuỳ chọn "Hiện nghĩa tiếng Việt") */
 .wr-sub {
@@ -441,6 +737,35 @@ body.wr-focus .app-root .content {
   background: var(--danger);
   box-shadow: var(--shadow-md), 0 0 0 4px color-mix(in srgb, var(--danger) 25%, transparent);
 }
+/* khung ngắm 4 góc quanh từ đang nhắm — "khoá mục tiêu", co lại khi vừa khoá */
+.wr-item.is-next::before {
+  --lock: var(--primary);
+  --arm: 11px;
+  content: '';
+  position: absolute;
+  inset: -9px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--lock), var(--lock)) left top / var(--arm) 2px,
+    linear-gradient(var(--lock), var(--lock)) left top / 2px var(--arm),
+    linear-gradient(var(--lock), var(--lock)) right top / var(--arm) 2px,
+    linear-gradient(var(--lock), var(--lock)) right top / 2px var(--arm),
+    linear-gradient(var(--lock), var(--lock)) left bottom / var(--arm) 2px,
+    linear-gradient(var(--lock), var(--lock)) left bottom / 2px var(--arm),
+    linear-gradient(var(--lock), var(--lock)) right bottom / var(--arm) 2px,
+    linear-gradient(var(--lock), var(--lock)) right bottom / 2px var(--arm);
+  background-repeat: no-repeat;
+  animation: wr-lock 0.22s ease-out;
+}
+.wr-item.is-next.is-danger::before {
+  --lock: var(--danger);
+}
+@keyframes wr-lock {
+  from {
+    opacity: 0;
+    transform: scale(1.3);
+  }
+}
 /* lớp hiệu ứng bắn súng (pháo, đạn, mảnh vỡ) */
 .wr-fx {
   position: absolute;
@@ -469,6 +794,9 @@ body.wr-focus .app-root .content {
 .wr-mask .is-typed {
   color: var(--primary);
 }
+.wr-mask .wr-nextch {
+  text-underline-offset: 3px;
+}
 .wr-mask .is-space {
   letter-spacing: 0.4em;
 }
@@ -476,15 +804,89 @@ body.wr-focus .app-root .content {
   filter: blur(7px);
 }
 
+/* dải bệ pháo: từ chạm vạch đáy ở mép trên dải này, khẩu pháo (canvas) nằm gọn bên trong */
+.wr-base {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--wr-base);
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  pointer-events: none;
+}
+/* vùng nguy hiểm: đỏ dần khi từ thấp nhất tới gần đáy (--wr-danger 0 → 1, đặt mỗi khung hình) */
+.wr-danger {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--wr-base);
+  height: 34%;
+  background: linear-gradient(0deg, color-mix(in srgb, var(--danger) 20%, transparent), transparent);
+  opacity: var(--wr-danger, 0);
+  transition: opacity 0.25s linear;
+  pointer-events: none;
+}
 /* vạch đáy */
 .wr-ground {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
-  height: 3px;
-  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--danger) 55%, transparent) 0 14px, transparent 14px 24px);
+  bottom: var(--wr-base);
+  height: 2px;
+  margin-bottom: -1px;
+  background: color-mix(in srgb, var(--danger) 45%, var(--border-strong));
   pointer-events: none;
+}
+.wr-ground.is-hit {
+  animation: wr-ground-hit 0.6s ease-out;
+}
+@keyframes wr-ground-hit {
+  0%,
+  30% {
+    background: var(--danger);
+    box-shadow: 0 0 14px 2px color-mix(in srgb, var(--danger) 55%, transparent);
+  }
+}
+/* từ vừa rơi mất: tên từ hiện ngay dưới chỗ chạm đáy (trong dải bệ, không che vùng chơi) */
+.wr-splash {
+  position: absolute;
+  bottom: calc(var(--wr-base) - 2px);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 2px 8px 2px 5px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 4;
+  transform: translate(-50%, 100%);
+  animation: wr-splash 1.5s ease-out forwards;
+}
+.wr-splash .ico {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+@keyframes wr-splash {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 60%) scale(0.85);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, 100%) scale(1);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 120%);
+  }
 }
 
 /* hiệu ứng nổ: chữ + điểm bay lên rồi mờ đi */
@@ -627,6 +1029,21 @@ body.wr-focus .app-root .content {
   font-size: 1.2rem;
   font-weight: 700;
 }
+.wr-panel-stats {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin: 10px 0 12px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.wr-panel-stats b {
+  display: block;
+  font-size: 1.25rem;
+  font-weight: 750;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
 .wr-panel p {
   margin: 0 0 16px;
   font-size: 0.9rem;
@@ -687,6 +1104,32 @@ body.wr-focus .app-root .content {
 .wr-last.is-miss b {
   color: var(--danger);
 }
+.wr-last-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wr-last-say {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.wr-last-say:hover {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--text);
+}
+.wr-last.is-miss .wr-last-say .ico {
+  color: currentColor;
+}
 @keyframes wr-miss {
   from {
     opacity: 0;
@@ -696,7 +1139,7 @@ body.wr-focus .app-root .content {
 .wr-page .btn:focus-visible,
 .wr-stage .btn:focus-visible,
 .wr-choice:focus-visible,
-.wr-mode:focus-visible {
+.wr-mode-pick:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -704,14 +1147,14 @@ body.wr-focus .app-root .content {
    soạn chữ); .wr-inputview vẽ đè đúng phần đã gõ được nhận + con trỏ giả. */
 .wr-inputwrap {
   position: relative;
-  width: min(560px, 100%);
-  font-size: 1.3rem;
+  width: min(520px, 100%);
+  font-size: 1.15rem;
   font-weight: 600;
 }
 .wr-input {
   display: block;
   width: 100%;
-  padding: 0.7rem 1rem;
+  padding: 0.55rem 1rem;
   border: 1.5px solid var(--border-strong);
   border-radius: 12px;
   background: var(--bg);
@@ -883,29 +1326,57 @@ body.wr-focus .app-root .content {
   background: var(--surface-2);
   font-variant-numeric: tabular-nums;
 }
+.wr-prev-gap {
+  font-weight: 500;
+  color: var(--muted);
+}
+.wr-record-delta {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 20%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+/* 3 chỉ số chính (WPM, chính xác, số từ) to; các chỉ số phụ gom một dòng nhỏ */
 .wr-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin: 20px 0 18px;
+  gap: 10px;
+  max-width: 560px;
+  margin: 20px auto 10px;
 }
 .wr-statbox {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 8px;
+  padding: 14px 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--surface-2);
 }
 .wr-statbox b {
-  font-size: 1.2rem;
-  font-weight: 700;
+  font-size: 1.7rem;
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 .wr-statbox span {
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   color: var(--muted);
+}
+.wr-stats-sub {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-bottom: 20px;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.wr-stats-sub b {
+  color: var(--text-soft);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 .wr-result-actions {
   display: flex;
@@ -917,57 +1388,73 @@ body.wr-focus .app-root .content {
   width: 16px;
   height: 16px;
 }
+.wr-result-keys {
+  margin: 10px 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.wr-result-keys kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 0.72rem;
+  color: var(--text-soft);
+  background: var(--surface-2);
+}
 .wr-cloud-note {
   margin: 14px 0 0;
   font-size: 0.8rem;
   color: var(--muted);
 }
+/* từ bị lỡ: thẻ nhỏ 2 cột — từ, nghĩa, nút nghe */
 .wr-missed {
   list-style: none;
   margin: 0;
   padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
 }
 .wr-missed li {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
-}
-.wr-missed li:first-child {
-  border-top: none;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid color-mix(in srgb, var(--danger) 55%, var(--border));
+  border-radius: var(--r-md);
+  background: var(--surface);
 }
 .wr-missed .wr-icon-btn {
-  align-self: center;
+  flex: none;
   width: 30px;
   height: 30px;
 }
+.wr-missed-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 .wr-missed b {
   font-size: 1rem;
+  overflow-wrap: anywhere;
 }
 .wr-missed-mean {
   color: var(--text-soft);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
+}
+.wr-missed-alts {
+  color: var(--muted);
+  font-size: 0.78rem;
 }
 
 /* ============================================================
    Điện thoại / màn hẹp
    ============================================================ */
 @media (max-width: 860px) {
-  .wr-modes {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .wr-seg-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-  }
-  .wr-seg-label {
-    flex: none;
-  }
-  .wr-seg {
-    max-width: none;
-  }
   .wr-seg .tab {
     padding: 0.5rem 0.2rem;
     font-size: 0.86rem;
@@ -976,12 +1463,27 @@ body.wr-focus .app-root .content {
     gap: 12px;
     padding: max(8px, env(safe-area-inset-top)) 12px 8px;
   }
-  .wr-stat:nth-of-type(3),
-  .wr-combo span {
+  /* điện thoại: bỏ WPM và chấm combo cho thanh trên khỏi tràn */
+  .wr-stat.is-wpm,
+  .wr-combo-dots,
+  .wr-combo b {
     display: none;
   }
-  .wr-combo.is-on span {
+  .wr-combo.is-on b {
     display: inline;
+  }
+  .wr-combo {
+    padding: 4px 8px;
+  }
+  .wr-lvl {
+    min-width: 72px;
+  }
+  .wr-lvl-top span {
+    display: none;
+  }
+  .wr-field {
+    --wr-base: 46px;
+    background: linear-gradient(180deg, var(--primary-tint), transparent 45%);
   }
   .wr-stat b {
     font-size: 1rem;
@@ -993,9 +1495,6 @@ body.wr-focus .app-root .content {
   .wr-item {
     font-size: 1.1rem;
     padding: 0.3rem 0.65rem;
-  }
-  .wr-field {
-    background: linear-gradient(180deg, var(--primary-tint), transparent 45%);
   }
   .wr-inputbar {
     padding: 8px 12px max(8px, env(safe-area-inset-bottom));
@@ -1011,10 +1510,19 @@ body.wr-focus .app-root .content {
     display: none;
   }
   .wr-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .wr-statbox {
+    padding: 10px 4px;
+  }
+  .wr-statbox b {
+    font-size: 1.35rem;
   }
   .wr-score {
     font-size: 2.8rem;
+  }
+  .wr-result-keys {
+    display: none;
   }
 }
 
@@ -1023,7 +1531,25 @@ body.wr-focus .app-root .content {
   .wr-levelup,
   .wr-last.is-miss,
   .wr-inputwrap.is-shake,
-  .wr-input:focus ~ .wr-inputview .wr-caret {
+  .wr-input:focus ~ .wr-inputview .wr-caret,
+  .wr-item.is-next::before,
+  .wr-lives.is-hurt,
+  .wr-lives .ico.is-lost,
+  .wr-combo.is-break,
+  .wr-ground.is-hit {
     animation: none;
+  }
+  /* tên từ bị lỡ vẫn phải hiện (là thông tin), chỉ bỏ phần trượt */
+  .wr-splash {
+    animation: wr-fade 1.5s linear forwards;
+  }
+}
+@keyframes wr-fade {
+  0%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
   }
 }

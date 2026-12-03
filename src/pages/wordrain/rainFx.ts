@@ -5,6 +5,7 @@
 //  - Gõ xong cả từ: phát đạn cuối; từ đứng lại chờ đạn tới rồi nổ tung (mảnh vỡ, vòng sóng,
 //    chớp sáng, rung nhẹ màn). fire() trả về thời gian bay để RainStage hẹn giờ cho từ nổ.
 //  - Gõ sai: nòng xì khói đỏ.
+//  - Từ rơi chạm vạch đáy: tia nước đỏ bắn lên + vòng loang dẹt tại chỗ chạm (splash()).
 // Toàn bộ chạy trong vòng lặp khung hình của RainStage (update + draw mỗi khung), không dùng
 // setTimeout. Máy bật "giảm chuyển động" (Windows tắt hiệu ứng động) thì vẫn bắn — đây là
 // phần chính của game — nhưng không rung màn và ít mảnh vỡ hơn.
@@ -47,6 +48,8 @@ interface Ring {
   t: number
   max: number
   color: string
+  /** Tỉ lệ dẹt theo chiều dọc (1 = tròn; < 1 = vòng loang trên mặt đất) */
+  flat?: number
 }
 
 export interface FxColors {
@@ -156,6 +159,29 @@ export function createRainFx(colors: FxColors, calm: boolean) {
       puff = 1
     },
 
+    /** Từ rơi chạm vạch đáy tại (x, y): tia nước đỏ bắn lên + vòng loang dẹt. */
+    splash(x: number, y: number) {
+      for (let i = 0; i < 16; i++) {
+        // chỉ bắn lên trên (góc trong nửa trên), toả sang hai bên
+        const a = -Math.PI * (0.12 + Math.random() * 0.76)
+        const sp = 140 + Math.random() * 220
+        parts.push({
+          x: x + (Math.random() - 0.5) * 24,
+          y,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp,
+          life: 620,
+          max: 620,
+          size: 2.5 + Math.random() * 3,
+          color: i % 3 ? colors.danger : colors.warn,
+          spin: (Math.random() - 0.5) * 10,
+          rot: Math.random() * Math.PI,
+        })
+      }
+      rings.push({ x, y, t: 0, max: 460, color: colors.danger, flat: 0.28 })
+      if (!calm) shake = Math.max(shake, 0.7)
+    },
+
     /** Vị trí rung màn (px) để RainStage dịch cả vùng chơi. */
     shakeOffset(): { x: number; y: number } {
       if (shake <= 0) return { x: 0, y: 0 }
@@ -225,9 +251,10 @@ export function createRainFx(colors: FxColors, calm: boolean) {
         ctx.strokeStyle = r.color
         ctx.lineWidth = 3 * (1 - u) + 1
         ctx.beginPath()
-        ctx.arc(r.x, r.y, 10 + u * 70, 0, Math.PI * 2)
+        if (r.flat) ctx.ellipse(r.x, r.y, 10 + u * 70, (10 + u * 70) * r.flat, 0, 0, Math.PI * 2)
+        else ctx.arc(r.x, r.y, 10 + u * 70, 0, Math.PI * 2)
         ctx.stroke()
-        if (u < 0.25) {
+        if (u < 0.25 && !r.flat) {
           ctx.globalAlpha = (0.25 - u) * 2.4
           ctx.fillStyle = colors.surface
           ctx.beginPath()

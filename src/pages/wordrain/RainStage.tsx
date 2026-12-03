@@ -23,7 +23,7 @@ import {
 } from '../../services/wordRain'
 import { hintMask, sanitizeTyping } from '../../services/wordRainContent'
 import { hasVietnameseMarks } from '../../services/translation'
-import { speak, stopSpeaking, warmUpSpeech } from '../../services/tts'
+import { speak, stopSpeaking, ttsSupported, warmUpSpeech } from '../../services/tts'
 import { isDesktop } from '../../platform'
 import { fmtScore, isTouchFirst, type RainLaunch } from './store'
 import { createRainFx, readFxColors, type RainFx } from './rainFx'
@@ -48,11 +48,32 @@ interface Ghost {
 interface MissToast {
   id: number
   text: string
+  /** Chữ để đọc lại (từ chính) */
+  say: string
   note?: string
+}
+
+// Từ vừa rơi mất: tên từ hiện ngay chỗ chạm đáy (trong dải bệ pháo, không che vùng chơi)
+interface Splash {
+  id: number
+  text: string
+  x: number
 }
 
 // Không để ô nhập mất focus khi bấm nút / vùng chơi (mất focus = tạm dừng)
 const keepFocus = (e: ReactMouseEvent) => e.preventDefault()
+
+// Chạy lại một animation CSS trên phần tử (gỡ class, ép tính lại bố cục, gắn lại)
+function replay(el: HTMLElement | null, cls: string) {
+  if (!el) return
+  el.classList.remove(cls)
+  void el.offsetWidth
+  el.classList.add(cls)
+}
+
+const EDGE = 11 // px tối thiểu từ mép vùng chơi tới từ (khung ngắm lồi ra 9px)
+const COMBO_STEP = 5 // comboMult tăng một bậc sau mỗi 5 từ liên tiếp
+const COMBO_TOP = 1 + 4 * COMBO_STEP // từ combo này trở đi hệ số đã kịch trần (×3)
 
 export default function RainStage({ launch, onEnd }: Props) {
   const { cfg } = launch
@@ -67,9 +88,15 @@ export default function RainStage({ launch, onEnd }: Props) {
   const fxRef = useRef<RainFx | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
+  const groundRef = useRef<HTMLDivElement>(null)
+  const livesRef = useRef<HTMLDivElement>(null)
+  const comboRef = useRef<HTMLDivElement>(null)
+  const prevCombo = useRef(0)
+  const dangerRef = useRef(-1)
   const els = useRef(new Map<number, HTMLDivElement>())
   const sizes = useRef(new Map<number, { w: number; h: number }>())
-  const dims = useRef({ W: 800, H: 500 })
+  // W, H = cỡ vùng chơi; F = chiều cao phần từ rơi (trừ dải bệ pháo ở đáy, --wr-base trong CSS)
+  const dims = useRef({ W: 800, H: 500, F: 446 })
   // Bộ chuyển ô nhập -> phím: `consumed` = số ký tự đầu ô đã dùng xong (chỉ khác 0 khi
   // bộ gõ đang soạn chữ, lúc đó không được ghi đè ô); `prev` = phần còn lại đã xử lý;
   // `kept[i]` = ký tự prev[i] có được nhận vào phần đã gõ không (false = gõ sai, bị bỏ —
@@ -80,6 +107,7 @@ export default function RainStage({ launch, onEnd }: Props) {
   const io = useRef({ consumed: 0, prev: '', kept: [] as boolean[], composing: false })
   const [ghosts, setGhosts] = useState<Ghost[]>([])
   const [toast, setToast] = useState<MissToast | null>(null)
+  const [splashes, setSplashes] = useState<Splash[]>([])
   const [levelFlash, setLevelFlash] = useState<number | null>(null)
   const [imeWarn, setImeWarn] = useState(false)
   const countRef = useRef(0)
@@ -100,19 +128,20 @@ export default function RainStage({ launch, onEnd }: Props) {
       sz = { w: el.offsetWidth, h: el.offsetHeight }
       sizes.current.set(it.id, sz)
     }
-    const { W, H } = dims.current
-    const px = Math.min(Math.max(it.x * W - sz.w / 2, 6), Math.max(6, W - sz.w - 6))
-    const py = -sz.h + Math.min(1, it.y) * H
+    const { W, F } = dims.current
+    // cách mép ≥ EDGE để khung ngắm quanh từ đang nhắm không bị cắt
+    const px = Math.min(Math.max(it.x * W - sz.w / 2, EDGE), Math.max(EDGE, W - sz.w - EDGE))
+    const py = -sz.h + Math.min(1, it.y) * F
     el.style.transform = `translate3d(${px}px, ${py}px, 0)`
     el.classList.toggle('is-danger', it.y > 0.78)
   }, [])
 
   const screenPos = (it: RainItem) => {
     const sz = sizes.current.get(it.id) ?? { w: 80, h: 40 }
-    const { W, H } = dims.current
+    const { W, F } = dims.current
     return {
-      x: Math.min(Math.max(it.x * W, sz.w / 2 + 6), W - sz.w / 2 - 6),
-      y: -sz.h / 2 + Math.min(1, it.y) * H,
+      x: Math.min(Math.max(it.x * W, sz.w / 2 + EDGE), W - sz.w / 2 - EDGE),
+      y: -sz.h / 2 + Math.min(1, it.y) * F,
     }
   }
 
@@ -155,9 +184,17 @@ export default function RainStage({ launch, onEnd }: Props) {
         if (launch.speak) speak(ev.text, 1)
       } else if (ev.t === 'miss') {
         const e = ev.item.entry
-        const t: MissToast = { id: ev.item.id, text: e.alts?.length ? [e.text, ...e.alts].join(' / ') : e.text, note: e.meaning }
+        const t: MissToast = { id: ev.item.id, text: e.alts?.length ? [e.text, ...e.alts].join(' / ') : e.text, say: e.text, note: e.meaning }
         setToast(t)
-        later(() => setToast((cur) => (cur === t ? null : cur)), 2200)
+        later(() => setToast((cur) => (cur === t ? null : cur)), 4000)
+        // phản hồi ngay chỗ chạm đáy: tia nước đỏ (canvas) + tên từ trong dải bệ pháo
+        const p = screenPos(ev.item)
+        fxRef.current?.splash(p.x, dims.current.F)
+        const sp: Splash = { id: ev.item.id, text: e.text, x: p.x }
+        setSplashes((list) => [...list, sp])
+        later(() => setSplashes((list) => list.filter((x) => x !== sp)), 1500)
+        replay(groundRef.current, 'is-hit')
+        replay(livesRef.current, 'is-hurt')
         if (launch.speak) speak(e.text, 0.9)
       } else if (ev.t === 'level') {
         setLevelFlash(ev.level)
@@ -330,7 +367,17 @@ export default function RainStage({ launch, onEnd }: Props) {
         countRef.current = count
         bump()
       }
-      for (const it of s.items) place(it)
+      // Vùng nguy hiểm sát đáy đỏ dần theo từ thấp nhất (ghi thẳng biến CSS, không vẽ lại React)
+      let low = 0
+      for (const it of s.items) {
+        place(it)
+        if (it.y > low) low = it.y
+      }
+      const danger = Math.round(Math.min(1, Math.max(0, (low - 0.55) / 0.4)) * 20) / 20
+      if (danger !== dangerRef.current && fieldRef.current) {
+        dangerRef.current = danger
+        fieldRef.current.style.setProperty('--wr-danger', String(danger))
+      }
       const fx = fxRef.current
       const ctx = canvasRef.current?.getContext('2d')
       if (fx && ctx) {
@@ -360,7 +407,8 @@ export default function RainStage({ launch, onEnd }: Props) {
     const measure = () => {
       const W = el.clientWidth
       const H = el.clientHeight
-      dims.current = { W, H }
+      const base = parseFloat(getComputedStyle(el).getPropertyValue('--wr-base')) || 0
+      dims.current = { W, H, F: Math.max(60, H - base) }
       const cv = canvasRef.current
       if (cv) {
         const dpr = window.devicePixelRatio || 1
@@ -402,15 +450,26 @@ export default function RainStage({ launch, onEnd }: Props) {
     }
   }, [])
 
+  // Mất chuỗi combo (gõ sai / để rơi) -> chip combo chớp đỏ
+  useEffect(() => {
+    if (prevCombo.current >= 2 && s.combo === 0) replay(comboRef.current, 'is-break')
+    prevCombo.current = s.combo
+  })
+
   // ---------- vẽ ----------
   const focus = focusOf(s)
   const mult = comboMult(s.combo)
   const wpl = cfg.wordsPerLevel
   // Lượt ôn từ bị lỡ không lên cấp -> thanh tiến độ là phần danh sách đã ôn xong
   // (từ để rơi quay lại hàng chờ nên số còn lại không vượt quá danh sách ban đầu)
-  const progress = cfg.finite
-    ? (1 - (s.queue.length + s.items.length) / Math.max(1, launch.pool.length)) * 100
-    : ((s.cleared % wpl) / wpl) * 100
+  const total = Math.max(1, launch.pool.length)
+  const reviewed = Math.max(0, total - s.queue.length - s.items.length)
+  const inLevel = s.cleared % wpl
+  const progress = cfg.finite ? (reviewed / total) * 100 : (inLevel / wpl) * 100
+  // WPM trực tiếp (chuẩn: 5 ký tự = 1 từ); 5 giây đầu chưa đủ mẫu nên để trống
+  const liveWpm = s.clockMs >= 5000 ? Math.round(s.typedChars / 5 / (s.clockMs / 60000)) : null
+  // Chấm combo: số từ đã gom được trong bậc hệ số hiện tại (đủ 5 chấm = lên bậc)
+  const comboDots = s.combo <= 0 ? 0 : s.combo >= COMBO_TOP ? COMBO_STEP : ((s.combo - 1) % COMBO_STEP) + 1
   const count = s.phase === 'countdown' ? Math.max(1, Math.ceil(s.countdownMs / 600)) : 0
   const placeholder = cfg.mode === 'meaning' ? 'Gõ từ tiếng Anh của nghĩa đang rơi…' : 'Gõ từ đang rơi…'
 
@@ -421,21 +480,34 @@ export default function RainStage({ launch, onEnd }: Props) {
           <span>Điểm</span>
           <b>{fmtScore(s.score)}</b>
         </div>
-        <div className="wr-stat">
-          <span>Cấp</span>
-          <b>{s.level}</b>
+        <div className="wr-stat is-wpm" title="Tốc độ gõ (từ / phút)">
+          <span>WPM</span>
+          <b>{liveWpm ?? '—'}</b>
         </div>
-        <div className="wr-stat">
-          <span>Từ</span>
-          <b>{s.cleared}</b>
+        <div className="wr-lvl" title={cfg.finite ? 'Tiến độ ôn' : `Lên cấp sau mỗi ${wpl} từ — từ rơi nhanh dần`}>
+          <div className="wr-lvl-top">
+            <b>{cfg.finite ? 'Ôn từ bị lỡ' : `Cấp ${s.level}`}</b>
+            <span>{cfg.finite ? `${reviewed}/${total}` : `${inLevel}/${wpl} từ`}</span>
+          </div>
+          <div className="wr-lvl-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}>
+            <span style={{ width: `${progress}%` }} />
+          </div>
         </div>
-        <div className={`wr-combo${s.combo >= 2 ? ' is-on' : ''}${mult > 1 ? ' is-hot' : ''}`}>
+        <div
+          ref={comboRef}
+          className={`wr-combo${s.combo >= 2 ? ' is-on' : ''}${mult > 1 ? ' is-hot' : ''}`}
+          title={`${s.combo} từ liên tiếp — mỗi ${COMBO_STEP} từ liên tiếp tăng hệ số điểm (tối đa ×3)`}
+        >
           <Icon name="flame" />
-          <span>
-            {s.combo} liên tiếp{mult > 1 ? ` · ×${mult.toLocaleString('vi-VN')}` : ''}
+          <b>{s.combo}</b>
+          {mult > 1 && <span className="wr-combo-mult">×{mult.toLocaleString('vi-VN')}</span>}
+          <span className="wr-combo-dots" aria-hidden="true">
+            {Array.from({ length: COMBO_STEP }, (_, i) => (
+              <i key={i} className={i < comboDots ? 'is-on' : ''} />
+            ))}
           </span>
         </div>
-        <div className="wr-lives" aria-label={`Còn ${s.lives} trên ${cfg.lives} mạng`}>
+        <div ref={livesRef} className="wr-lives" aria-label={`Còn ${s.lives} trên ${cfg.lives} mạng`}>
           {cfg.lives > 5 ? (
             // Nhiều mạng: một trái tim + số, để thanh trên không tràn trên điện thoại
             <>
@@ -445,7 +517,10 @@ export default function RainStage({ launch, onEnd }: Props) {
               </span>
             </>
           ) : (
-            Array.from({ length: cfg.lives }, (_, i) => <Icon key={i} name="heart" className={i < s.lives ? 'is-full' : ''} />)
+            // Tim vừa mất (ngay sau các tim còn lại) có hiệu ứng vỡ — chạy một lần khi đổi class
+            Array.from({ length: cfg.lives }, (_, i) => (
+              <Icon key={i} name="heart" className={i < s.lives ? 'is-full' : i === s.lives ? 'is-lost' : ''} />
+            ))
           )}
         </div>
         <div className="wr-hud-actions">
@@ -457,21 +532,25 @@ export default function RainStage({ launch, onEnd }: Props) {
           </button>
         </div>
       </div>
-      <div className="wr-progress" title={cfg.finite ? 'Tiến độ ôn' : 'Tiến độ lên cấp'}>
-        <span style={{ width: `${progress}%` }} />
-      </div>
-
       <div className="wr-field" ref={fieldRef} onMouseDown={keepFocus}>
+        {/* Dưới cùng (vẽ trước các từ): dải đỏ vùng nguy hiểm + dải bệ pháo — từ chạm vạch
+            đáy ở mép trên dải bệ nên khẩu pháo không bao giờ che từ */}
+        <div className="wr-danger" aria-hidden="true" />
+        <div className="wr-base" aria-hidden="true" />
+
         {s.items.map((it) => {
           // Khoá đang khớp phần đã gõ — ở kiểu Nhìn nghĩa có thể là từ đồng nghĩa (mặt nạ đổi theo)
           const mk = s.buffer ? matchKey(it.entry, s.buffer) : null
           const cand = mk !== null
           const n = cand ? s.buffer.length : 0
+          const isNext = focus?.id === it.id
           const cls = [
             'wr-item',
             cfg.mode === 'meaning' ? 'is-meaning' : '',
             cand ? 'is-cand' : '',
-            focus?.id === it.id ? 'is-next' : '',
+            isNext ? 'is-next' : '',
+            // đang gõ dở: từ không khớp mờ đi để mắt chỉ còn thấy mục tiêu
+            s.buffer && !cand ? 'is-dim' : '',
             it.y > 0.78 ? 'is-danger' : '',
           ]
             .filter(Boolean)
@@ -495,7 +574,15 @@ export default function RainStage({ launch, onEnd }: Props) {
                 <>
                   <span className="wr-word">
                     <span className="wr-typed">{it.entry.text.slice(0, n)}</span>
-                    {it.entry.text.slice(n)}
+                    {/* từ đang nhắm: gạch chân chữ cần gõ tiếp theo */}
+                    {isNext && n < it.entry.text.length ? (
+                      <>
+                        <span className="wr-nextch">{it.entry.text[n]}</span>
+                        {it.entry.text.slice(n + 1)}
+                      </>
+                    ) : (
+                      it.entry.text.slice(n)
+                    )}
                   </span>
                   {launch.showMeaning && it.entry.meaning && <span className="wr-sub">{it.entry.meaning}</span>}
                 </>
@@ -504,7 +591,10 @@ export default function RainStage({ launch, onEnd }: Props) {
                   <span className="wr-mean">{it.entry.meaning}</span>
                   <span className="wr-mask">
                     {hintMask(mk ?? it.entry.key, n, launch.firstLetter).map((c, i) => (
-                      <span key={i} className={c.typed ? 'is-typed' : c.space ? 'is-space' : ''}>
+                      <span
+                        key={i}
+                        className={[c.typed ? 'is-typed' : c.space ? 'is-space' : '', isNext && i === n ? 'wr-nextch' : ''].filter(Boolean).join(' ')}
+                      >
                         {c.space ? ' ' : c.ch}
                       </span>
                     ))}
@@ -526,7 +616,14 @@ export default function RainStage({ launch, onEnd }: Props) {
         ))}
 
         <canvas ref={canvasRef} className="wr-fx" aria-hidden="true" />
-        <div className="wr-ground" />
+        <div ref={groundRef} className="wr-ground" />
+
+        {splashes.map((sp) => (
+          <div key={sp.id} className="wr-splash" style={{ left: `clamp(56px, ${Math.round(sp.x)}px, calc(100% - 56px))` }} aria-hidden="true">
+            <Icon name="x" />
+            {sp.text}
+          </div>
+        ))}
 
         {levelFlash !== null && (
           <div className="wr-levelup" key={levelFlash}>
@@ -558,6 +655,17 @@ export default function RainStage({ launch, onEnd }: Props) {
           <div className="wr-overlay">
             <div className="wr-panel">
               <h3>Đang tạm dừng</h3>
+              <div className="wr-panel-stats">
+                <span>
+                  <b>{fmtScore(s.score)}</b> điểm
+                </span>
+                <span>
+                  <b>{s.cleared}</b> từ
+                </span>
+                <span>
+                  <b>{liveWpm ?? '—'}</b> WPM
+                </span>
+              </div>
               <p>Nhấn Enter hoặc bấm Tiếp tục để chơi tiếp.</p>
               <div className="wr-panel-actions">
                 <button type="button" className="btn primary" onClick={resume}>
@@ -591,7 +699,19 @@ export default function RainStage({ launch, onEnd }: Props) {
             <>
               <Icon name="x" />
               <b>{toast.text}</b>
-              {toast.note && <span> = {toast.note}</span>}
+              {toast.note && <span className="wr-last-note"> = {toast.note}</span>}
+              {ttsSupported && (
+                <button
+                  type="button"
+                  className="wr-last-say"
+                  onMouseDown={keepFocus}
+                  onClick={() => speak(toast.say, 0.9)}
+                  title="Nghe lại"
+                  aria-label={`Nghe lại ${toast.say}`}
+                >
+                  <Icon name="speak" />
+                </button>
+              )}
             </>
           ) : s.lastHit ? (
             <>
