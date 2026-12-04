@@ -134,7 +134,7 @@ body.wr-focus .app-root .content {
 /* thẻ kiểu chơi: minh hoạ từ đang rơi + mô tả; tuỳ chọn của kiểu nằm trong thẻ đang chọn */
 .wr-modes {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 10px;
   align-items: start;
 }
@@ -179,8 +179,19 @@ body.wr-focus .app-root .content {
   line-height: 1.4;
 }
 .wr-mode-opts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   padding: 10px 12px 12px;
   border-top: 1px dashed color-mix(in srgb, var(--primary) 35%, var(--border));
+}
+/* kiểu chơi không dùng được trên máy này (VD không có giọng đọc cho kiểu Nghe) */
+.wr-mode.is-off {
+  opacity: 0.6;
+}
+.wr-mode.is-off .wr-mode-pick {
+  cursor: not-allowed;
 }
 /* ô minh hoạ "bầu trời" với một từ đang rơi */
 .wr-demo {
@@ -215,6 +226,29 @@ body.wr-focus .app-root .content {
 }
 .wr-demo-item .wr-mask {
   font-size: 0.85rem;
+}
+/* minh hoạ kiểu Nghe: loa + mặt nạ chữ */
+.wr-hear {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.wr-say {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--primary);
+  background: var(--primary-tint);
+}
+.wr-say .ico {
+  width: 14px;
+  height: 14px;
+}
+.wr-demo-item.is-listen .wr-mask {
+  font-size: 0.95rem;
+  color: var(--text);
 }
 
 /* độ khó: tốc độ rơi + số mạng cạnh nhau khi đủ chỗ */
@@ -353,6 +387,10 @@ body.wr-focus .app-root .content {
   margin: 0;
   font-size: 0.78rem;
   color: var(--muted);
+}
+/* xuống dòng giữa các cặp phím, không tách phím khỏi chữ đi kèm */
+.wr-launch-keys > span {
+  white-space: nowrap;
 }
 .wr-launch-keys kbd {
   padding: 1px 5px;
@@ -1287,6 +1325,51 @@ body.wr-focus .app-root .content {
   letter-spacing: 0.01em;
   line-height: 1.2;
   white-space: pre;
+}
+/* Kiểu "Nghe": thẻ không có chữ — loa + mặt nạ (số chữ cái, chữ đã gõ hiện dần).
+   Loa sáng và toả vòng khi game đang đọc từ của thẻ đó; bấm vào thẻ để nghe lại. */
+.wr-storm .w-hear {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.2;
+}
+.wr-storm .w-say {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--card-sub);
+  background: color-mix(in srgb, var(--volt) 12%, transparent);
+  transition: color var(--t-fast), background-color var(--t-fast);
+}
+.wr-storm .w-say .ico {
+  width: 15px;
+  height: 15px;
+}
+.wr-storm .w-hear .w-mask {
+  font-size: 19px;
+  letter-spacing: 0.16em;
+  color: var(--card-text);
+}
+.wr-storm .w.is-say .w-say {
+  color: var(--on-volt);
+  background: var(--volt);
+  animation: wrs-say 0.9s ease-out infinite;
+}
+@keyframes wrs-say {
+  0% {
+    box-shadow: 0 0 0 0 var(--volt-glow);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+.wr-storm.is-listen .words > .w:not(.is-hit):not(.is-pv) {
+  pointer-events: auto;
+  cursor: pointer;
 }
 .wr-storm .w .done {
   color: var(--volt-text);
@@ -3011,6 +3094,9 @@ body.wr-focus .app-root .content {
   .wr-storm .w-mean {
     font-size: 14.5px;
   }
+  .wr-storm .w-hear .w-mask {
+    font-size: 16.5px;
+  }
   .wr-storm .banner b {
     font-size: 44px;
   }
@@ -3064,6 +3150,7 @@ body.wr-focus .app-root .content {
 .wr-storm.is-calm .hs-combo.is-break,
 .wr-storm.is-calm .segs.is-up i,
 .wr-storm.is-calm .w.is-struck,
+.wr-storm.is-calm .w.is-say .w-say,
 .wr-storm.is-calm .w.is-target.is-struck::before,
 .wr-storm.is-calm .gun.is-jam .turret,
 .wr-storm.is-calm .hurt.go,

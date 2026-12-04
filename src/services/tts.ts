@@ -113,6 +113,18 @@ export function warmUpSpeech(): void {
   synth.speak(u)
 }
 
+// Safari iOS (và trình duyệt chặn tự phát tiếng) chỉ cho đọc tự động sau khi đã có
+// một lượt đọc nằm ngay trong thao tác chạm/bấm của người dùng. Gọi trong hàm xử lý
+// chạm/bấm, trước khi game tự đọc từ: đọc một lượt rỗng (không ra tiếng) để mở khoá.
+let unlocked = false
+export function unlockSpeech(): void {
+  if (!ttsSupported || unlocked) return
+  unlocked = true
+  const synth = window.speechSynthesis
+  if (synth.speaking || synth.pending) return
+  synth.speak(new SpeechSynthesisUtterance(''))
+}
+
 // Dừng đọc (nếu đang đọc)
 export function stopSpeaking(): void {
   if (ttsSupported) window.speechSynthesis.cancel()

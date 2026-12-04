@@ -12,6 +12,7 @@ import {
   comboMult,
   createRain,
   floorOf,
+  focusOf,
   matchKey,
   pauseRain,
   quitRain,
@@ -28,7 +29,7 @@ import {
 } from '../../services/wordRain'
 import { hintMask, sanitizeTyping } from '../../services/wordRainContent'
 import { hasVietnameseMarks } from '../../services/translation'
-import { speak, stopSpeaking, ttsSupported, warmUpSpeech } from '../../services/tts'
+import { speak, stopSpeaking, ttsSupported, unlockSpeech, warmUpSpeech } from '../../services/tts'
 import { isDesktop } from '../../platform'
 import { fmtScore, isTouchFirst, type RainLaunch } from './store'
 import {
@@ -51,6 +52,7 @@ import {
   type FxPref,
   type GunId,
 } from './arsenal'
+import { createAnnouncer, type Announcer } from './announcer'
 import { createRainSound, type RainSound } from './rainSound'
 import { createStormScene, type Box, type Reflection, type StormScene } from './stormScene'
 
@@ -132,9 +134,18 @@ let pendingDispose = 0
 export default function RainStage({ launch, onEnd }: Props) {
   const { cfg } = launch
   const meaningMode = cfg.mode === 'meaning'
+  // Kiểu "Nghe": thẻ không hiện chữ — từ được đọc to khi xuất hiện (Tab / bấm thẻ để nghe lại)
+  const listenMode = cfg.mode === 'listen'
   const stateRef = useRef<RainState | null>(null)
   if (!stateRef.current) stateRef.current = createRain(launch.pool, cfg)
   const s = stateRef.current
+  const annRef = useRef<Announcer | null>(null)
+  if (!annRef.current)
+    annRef.current = createAnnouncer({
+      canSpeak: () => s.phase === 'playing',
+      alive: (id) => s.items.some((it) => it.id === id),
+    })
+  const ann = annRef.current
   const { theme, toggle: toggleTheme } = useTheme()
 
   const [, setVer] = useState(0)
@@ -189,6 +200,8 @@ export default function RainStage({ launch, onEnd }: Props) {
   const live = useRef({ gun, ammo, reduce, arm })
   live.current = { gun, ammo, reduce, arm }
 
+  /** Kiểu Nghe: thẻ đã được xếp vào hàng đọc (đọc khi thẻ đã lộ gần hết khỏi mép trên) */
+  const announced = useRef(new Set<number>())
   const itemEls = useRef(new Map<number, HTMLDivElement>())
   const itemBoxes = useRef(new Map<number, Box>())
   const sizes = useRef(new Map<number, { w: number; h: number }>())
@@ -387,7 +400,11 @@ export default function RainStage({ launch, onEnd }: Props) {
       addPop({ kind: 'chip', hot: true, m, x: g.AW / 2, y: (sceneRef.current?.surfaceY(g.AW / 2) ?? g.deckTop) - 74 }, 1550)
       later(() => sound.combo(), 120)
     }
-    if (launch.speak) speak(text, 1)
+    // Kiểu Nghe: loa dành cho từ đang rơi (đọc lần lượt) — không đọc chen từ vừa bắn
+    if (listenMode) {
+      ann.drop(it.id)
+      announced.current.delete(it.id)
+    } else if (launch.speak) speak(text, 1)
   }
 
   const onMiss = (it: RainItem) => {
@@ -405,7 +422,10 @@ export default function RainStage({ launch, onEnd }: Props) {
     setSrText(`Lỡ ${e.text}${e.meaning ? ': ' + e.meaning : ''}. Còn ${s.lives} mạng.`)
     nMiss.current++
     logAdd(e, e.alts?.length ? [e.text, ...e.alts].join(' / ') : e.text, false)
-    if (launch.speak) speak(e.text, 0.9)
+    if (listenMode) {
+      ann.drop(it.id)
+      announced.current.delete(it.id)
+    } else if (launch.speak) speak(e.text, 0.9)
   }
 
   const onLevel = (level: number) => {
@@ -426,6 +446,7 @@ export default function RainStage({ launch, onEnd }: Props) {
     itemEls.current.forEach((el) => el.classList.add('is-gone'))
     if (flood) sceneRef.current?.flood()
     sound.over()
+    ann.clear()
     stopSpeaking()
     later(() => onEndRef.current(summarizeRain(s)), flood ? 1300 : 700)
   }
@@ -720,10 +741,11 @@ export default function RainStage({ launch, onEnd }: Props) {
   const pause = useCallback(() => {
     if (s.phase === 'playing' || s.phase === 'countdown') {
       pauseRain(s)
+      ann.stop() // từ đang đọc dở được đọc lại khi chơi tiếp
       stopSpeaking()
       bump()
     }
-  }, [s, bump])
+  }, [s, ann, bump])
 
   // Gọi trong chính hàm xử lý chạm/bấm: iOS chỉ mở bàn phím khi focus nằm trong cùng thao tác
   const start = () => {
@@ -734,7 +756,11 @@ export default function RainStage({ launch, onEnd }: Props) {
       dropPreview()
       setArm(false)
     }
-    if (s.phase === 'ready' && isDesktop && launch.speak) warmUpSpeech()
+    if (s.phase === 'ready') {
+      if (isDesktop && (launch.speak || listenMode)) warmUpSpeech()
+      // Kiểu Nghe trên điện thoại / trình duyệt: mở khoá đọc tự động ngay trong cú chạm / phím này
+      else if (listenMode) unlockSpeech()
+    }
     beginCountdown(s)
     writeBack()
     bump()
@@ -744,6 +770,7 @@ export default function RainStage({ launch, onEnd }: Props) {
     if (endedRef.current) return
     endedRef.current = true
     quitRain(s)
+    ann.clear()
     stopSpeaking()
     onEndRef.current(summarizeRain(s))
   }
@@ -758,6 +785,13 @@ export default function RainStage({ launch, onEnd }: Props) {
   const chooseFx = (f: FxPref) => {
     setFxPref(f)
     saveFx(f)
+  }
+
+  // Kiểu Nghe: đọc lại một từ đang rơi (Tab hoặc bấm vào thẻ). Chỉ khi đang chơi.
+  const hearAgain = (it: RainItem | null) => {
+    if (!listenMode || !it || s.phase !== 'playing') return
+    announced.current.add(it.id) // đã nghe rồi thì lúc thẻ lộ hẳn ra không đọc thêm lần nữa
+    ann.replay(it.id, it.entry.text)
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -788,6 +822,8 @@ export default function RainStage({ launch, onEnd }: Props) {
     const active = s.phase === 'playing' || s.phase === 'countdown'
     if (e.key === 'Tab' && active) {
       e.preventDefault()
+      // Kiểu Nghe: Tab = nghe lại từ đang khoá (chưa gõ gì thì từ gần mặt nước nhất)
+      if (listenMode && !e.repeat) hearAgain(focusOf(s))
       return
     }
     if (s.phase === 'ready' || s.phase === 'paused') {
@@ -825,6 +861,8 @@ export default function RainStage({ launch, onEnd }: Props) {
       const phase = s.phase
       const hadBuffer = s.buffer
       const events = stepRain(s, dt, cfg)
+      // Kiểu Nghe: đọc tiếp từ đang chờ (vừa chơi tiếp sau tạm dừng, lượt trước vừa đọc xong…)
+      if (listenMode && s.phase === 'playing') ann.pump()
       if (events.length) {
         // Từ đang gõ vừa rơi mất -> engine đã xoá phần đã gõ; đồng bộ lại ô nhập
         if (hadBuffer && !s.buffer) {
@@ -869,15 +907,22 @@ export default function RainStage({ launch, onEnd }: Props) {
         let minGap = 1e9
         let lockDanger = false
         const refl: Reflection[] = []
+        const sayId = listenMode ? ann.speakingId() : null
         for (const it of s.items) {
           const el = itemEls.current.get(it.id)
           if (!el) continue
           const box = placeItem(it, el)
+          // Kiểu Nghe: đọc từ khi thẻ đã lộ ¾ khỏi mép trên — để thấy loa của thẻ nào đang sáng
+          if (listenMode && !announced.current.has(it.id) && box.py >= -box.h / 4) {
+            announced.current.add(it.id)
+            ann.add(it.id, it.entry.text)
+          }
           const gap = scene.surfaceY(box.px + box.w / 2) - (box.py + box.h)
           const isT = it === target
           const danger = !over && gap < g.deckTop * 0.16
           if (!over) minGap = Math.min(minGap, gap)
           if (isT) lockDanger = danger
+          el.classList.toggle('is-say', it.id === sayId)
           el.classList.toggle('is-target', isT)
           el.classList.toggle('is-next', it === low)
           el.classList.toggle('is-dim', !!s.buffer && matchKey(it.entry, s.buffer) === null)
@@ -1018,6 +1063,7 @@ export default function RainStage({ launch, onEnd }: Props) {
       window.removeEventListener('blur', pause)
       document.removeEventListener('visibilitychange', onVis)
       pending.forEach((t) => window.clearTimeout(t))
+      annRef.current?.clear()
       stopSpeaking()
       snd.rain(0)
       pendingDispose = window.setTimeout(() => snd.dispose(), 1600)
@@ -1061,7 +1107,7 @@ export default function RainStage({ launch, onEnd }: Props) {
   const fxNote = osReduce && reduce
 
   // Ô gõ: chữ đã nhận (màu năng lượng) · con trỏ · chữ sai (gạch, mờ dần) · phần còn lại của từ đang khoá
-  const ph = <span className="c-ph">Gõ chữ cái đầu của một từ để khoá…</span>
+  const ph = <span className="c-ph">{listenMode ? 'Gõ từ vừa nghe — chữ cái đầu để khoá…' : 'Gõ chữ cái đầu của một từ để khoá…'}</span>
   let consoleView: ReactNode
   if (s.phase === 'ready' || s.phase === 'over' || arm) consoleView = ph
   else if (!target) {
@@ -1085,13 +1131,35 @@ export default function RainStage({ launch, onEnd }: Props) {
         <span className="c-typed">{s.buffer}</span>
         <span className="caret" />
         {badCh && <span className="c-bad">{badCh}</span>}
-        <span className="c-ghost">{meaningMode ? rest.replace(/[^ ]/g, '·') : rest}</span>
+        <span className="c-ghost">{meaningMode || listenMode ? rest.replace(/[^ ]/g, '·') : rest}</span>
       </>
     )
   }
 
+  // Mặt nạ chữ (kiểu Nhìn nghĩa / Nghe): chữ đã gõ hiện ra, còn lại là chấm (tuỳ chọn hiện chữ cái đầu)
+  const maskOf = (entry: RainEntry, n: number, mark: boolean, mk: string | null) =>
+    hintMask(mk ?? entry.key, n, launch.firstLetter).map((c, i) => (
+      <span key={i} className={c.typed ? 'done' : mark && i === n ? 'nx' : undefined}>
+        {c.space ? ' ' : c.ch}
+      </span>
+    ))
+
   // Nội dung thẻ từ: n = số chữ đã gõ đúng, mark = gạch chân chữ cần gõ tiếp theo
   const cardBody = (entry: RainEntry, n: number, mark: boolean, mk: string | null) => {
+    if (listenMode) {
+      // Không hiện chữ: loa (sáng lên khi đang đọc từ này) + mặt nạ cho biết số chữ cái
+      return (
+        <>
+          <span className="w-hear">
+            <span className="w-say">
+              <Icon name="speak" />
+            </span>
+            <span className="w-mask">{maskOf(entry, n, mark, mk)}</span>
+          </span>
+          {launch.showMeaning && entry.meaning && <span className="w-sub">{entry.meaning}</span>}
+        </>
+      )
+    }
     if (!meaningMode) {
       const t = entry.text
       return (
@@ -1114,13 +1182,7 @@ export default function RainStage({ launch, onEnd }: Props) {
     return (
       <>
         <span className="w-mean">{entry.meaning}</span>
-        <span className="w-mask">
-          {hintMask(mk ?? entry.key, n, launch.firstLetter).map((c, i) => (
-            <span key={i} className={c.typed ? 'done' : mark && i === n ? 'nx' : undefined}>
-              {c.space ? ' ' : c.ch}
-            </span>
-          ))}
-        </span>
+        <span className="w-mask">{maskOf(entry, n, mark, mk)}</span>
       </>
     )
   }
@@ -1171,7 +1233,14 @@ export default function RainStage({ launch, onEnd }: Props) {
     </button>
   )
 
-  const rootCls = ['wr-storm', reduce ? 'is-calm' : '', s.phase === 'paused' ? 'is-paused' : '', playing ? 'is-playing' : '', arm ? 'is-arm' : '']
+  const rootCls = [
+    'wr-storm',
+    listenMode ? 'is-listen' : '',
+    reduce ? 'is-calm' : '',
+    s.phase === 'paused' ? 'is-paused' : '',
+    playing ? 'is-playing' : '',
+    arm ? 'is-arm' : '',
+  ]
     .filter(Boolean)
     .join(' ')
 
@@ -1193,7 +1262,7 @@ export default function RainStage({ launch, onEnd }: Props) {
         </button>
         <div className="rbar-title">
           <b>{launch.sourceLabel}</b>
-          <span className="rb-badge">{meaningMode ? 'Nhìn nghĩa' : 'Nhìn chữ'}</span>
+          <span className="rb-badge">{listenMode ? 'Nghe' : meaningMode ? 'Nhìn nghĩa' : 'Nhìn chữ'}</span>
         </div>
         <div className="level" title={cfg.finite ? 'Tiến độ ôn' : `Lên cấp sau mỗi ${wpl} từ — từ rơi nhanh dần`}>
           <span className="level-name">{levelName}</span>
@@ -1281,6 +1350,7 @@ export default function RainStage({ launch, onEnd }: Props) {
               <div
                 key={`i${it.id}`}
                 className="w"
+                onClick={listenMode ? () => hearAgain(it) : undefined}
                 ref={(el) => {
                   if (el) {
                     itemEls.current.set(it.id, el)
@@ -1401,6 +1471,11 @@ export default function RainStage({ launch, onEnd }: Props) {
         {/* Cầu tàu: súng + ô gõ */}
         <div className="deck" ref={deckRef}>
           <span className="gun-hint">
+            {listenMode && (
+              <>
+                <span className="kbd">Tab</span> nghe lại ·{' '}
+              </>
+            )}
             <span className="kbd">Esc</span> tạm dừng
           </span>
           <div className="gun" ref={gunRef}>
@@ -1426,7 +1501,13 @@ export default function RainStage({ launch, onEnd }: Props) {
                 data-lpignore="true"
                 data-1p-ignore="true"
                 data-form-type="other"
-                aria-label={meaningMode ? 'Ô gõ từ tiếng Anh của nghĩa đang rơi' : 'Ô gõ từ đang rơi'}
+                aria-label={
+                  listenMode
+                    ? 'Ô gõ từ tiếng Anh vừa nghe. Tab để nghe lại'
+                    : meaningMode
+                      ? 'Ô gõ từ tiếng Anh của nghĩa đang rơi'
+                      : 'Ô gõ từ đang rơi'
+                }
                 onChange={onChange}
                 onKeyDown={onKeyDown}
                 onSelect={pinCaret}
@@ -1516,6 +1597,15 @@ export default function RainStage({ launch, onEnd }: Props) {
             )}
             {loadoutBtn(false)}
             <ul className="tips">
+              {listenMode && (
+                <li>
+                  <Icon name="headphone" />
+                  <span>
+                    Mỗi từ được <b>đọc to khi xuất hiện</b>, thẻ chỉ cho biết số chữ cái. Nghe lại: nhấn <b>Tab</b> (từ đang khoá hoặc gần mặt nước
+                    nhất) hoặc bấm vào thẻ.
+                  </span>
+                </li>
+              )}
               <li>
                 <Icon name="target" />
                 <span>

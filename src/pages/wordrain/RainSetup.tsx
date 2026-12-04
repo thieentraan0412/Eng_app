@@ -25,7 +25,8 @@ interface Props {
   onNavigate?: (p: PageKey) => void
 }
 
-const MODE_LABEL: Record<string, string> = { word: 'Nhìn chữ', meaning: 'Nhìn nghĩa' }
+const MODE_LABEL: Record<string, string> = { word: 'Nhìn chữ', meaning: 'Nhìn nghĩa', listen: 'Nghe' }
+const MODE_TITLE: Record<string, string> = { word: 'Nhìn chữ gõ chữ', meaning: 'Nhìn nghĩa gõ từ', listen: 'Nghe gõ từ' }
 /** Nhiều bộ hơn số này thì hiện ô lọc theo tên */
 const FILTER_FROM = 8
 
@@ -41,10 +42,10 @@ function shortDate(iso: string): string {
 }
 
 /** Thẻ kiểu chơi: minh hoạ từ đang rơi + mô tả; tuỳ chọn riêng của kiểu nằm trong thẻ khi được chọn. */
-function ModeCard(p: { on: boolean; title: string; desc: string; demo: ReactNode; onPick: () => void; children?: ReactNode }) {
+function ModeCard(p: { on: boolean; title: string; desc: string; demo: ReactNode; onPick: () => void; disabled?: boolean; children?: ReactNode }) {
   return (
-    <div className={`wr-mode${p.on ? ' is-on' : ''}`}>
-      <button type="button" className="wr-mode-pick" role="radio" aria-checked={p.on} onClick={p.onPick} data-wr-pick="">
+    <div className={`wr-mode${p.on ? ' is-on' : ''}${p.disabled ? ' is-off' : ''}`}>
+      <button type="button" className="wr-mode-pick" role="radio" aria-checked={p.on} onClick={p.onPick} disabled={p.disabled} data-wr-pick="">
         <span className="wr-demo" aria-hidden="true">
           {p.demo}
         </span>
@@ -105,6 +106,23 @@ export default function RainSetup(p: Props) {
           </span>
         ))}
       </span>
+    </span>
+  )
+  const listenDemo = (
+    <span className="wr-demo-item is-listen">
+      <span className="wr-hear">
+        <span className="wr-say">
+          <Icon name="speak" />
+        </span>
+        <span className="wr-mask">
+          {hintMask('apple', 0, setup.firstLetter).map((c, i) => (
+            <span key={i} className={i === 0 ? 'wr-nextch' : ''}>
+              {c.ch}
+            </span>
+          ))}
+        </span>
+      </span>
+      {setup.listenMeaning && <span className="wr-sub">quả táo</span>}
     </span>
   )
 
@@ -192,6 +210,27 @@ export default function RainSetup(p: Props) {
                 <span>Gợi ý chữ cái đầu của từ</span>
               </label>
             </ModeCard>
+            <ModeCard
+              on={setup.mode === 'listen'}
+              title="Nghe gõ từ"
+              desc={
+                ttsSupported
+                  ? 'Từ được đọc to khi rơi xuống — nghe và gõ đúng chính tả. Tab hoặc bấm vào thẻ để nghe lại.'
+                  : 'Máy hoặc trình duyệt này không có giọng đọc tiếng Anh nên chưa chơi được kiểu này.'
+              }
+              demo={listenDemo}
+              disabled={!ttsSupported}
+              onPick={() => set({ mode: 'listen' })}
+            >
+              <label className="wr-opt">
+                <input type="checkbox" checked={setup.firstLetter} onChange={(e) => set({ firstLetter: e.target.checked })} />
+                <span>Gợi ý chữ cái đầu của từ</span>
+              </label>
+              <label className="wr-opt">
+                <input type="checkbox" checked={setup.listenMeaning} onChange={(e) => set({ listenMeaning: e.target.checked })} />
+                <span>Hiện nghĩa tiếng Việt dưới thẻ</span>
+              </label>
+            </ModeCard>
           </div>
         </section>
 
@@ -267,7 +306,7 @@ export default function RainSetup(p: Props) {
         <div className="wr-launch-sum">
           <b>{current?.name ?? 'Chưa chọn bộ từ'}</b>
           <span>
-            {setup.mode === 'meaning' ? 'Nhìn nghĩa gõ từ' : 'Nhìn chữ gõ chữ'} · {speedOf(setup.speed).label} · {setup.lives} mạng
+            {MODE_TITLE[setup.mode]} · {speedOf(setup.speed).label} · {setup.lives} mạng
           </span>
         </div>
         <div className="wr-best">
@@ -284,7 +323,8 @@ export default function RainSetup(p: Props) {
         <button type="button" className="btn primary wr-start-btn" disabled={!canStart || p.starting} onClick={p.onStart}>
           <Icon name="play" /> {p.starting ? 'Đang chuẩn bị…' : 'Bắt đầu'}
         </button>
-        {ttsSupported && (
+        {/* Kiểu Nghe luôn đọc to từ khi xuất hiện — không đọc thêm lúc gõ xong / để rơi */}
+        {ttsSupported && setup.mode !== 'listen' && (
           <label className="wr-opt wr-launch-speak">
             <input type="checkbox" checked={p.speakOn} onChange={(e) => p.onSpeak(e.target.checked)} />
             <span>
@@ -293,7 +333,22 @@ export default function RainSetup(p: Props) {
           </label>
         )}
         <p className="wr-launch-keys">
-          <kbd>Enter</kbd> bắt đầu · <kbd>Esc</kbd> tạm dừng khi chơi
+          <span>
+            <kbd>Enter</kbd> bắt đầu
+          </span>{' '}
+          ·{' '}
+          <span>
+            <kbd>Esc</kbd> tạm dừng{setup.mode === 'listen' ? '' : ' khi chơi'}
+          </span>
+          {setup.mode === 'listen' && (
+            <>
+              {' '}
+              ·{' '}
+              <span>
+                <kbd>Tab</kbd> nghe lại
+              </span>
+            </>
+          )}
         </p>
       </aside>
     </div>

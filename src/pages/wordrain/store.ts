@@ -1,6 +1,6 @@
 // Mưa từ — lựa chọn và kỷ lục lưu theo TỪNG MÁY (localStorage). Bản cài, bản dev và
 // web có localStorage riêng; lịch sử đồng bộ nằm ở bảng typing_sessions trên cloud.
-import type { RainConfig, RainEntry, RainMode } from '../../services/wordRain'
+import { asRainMode, type RainConfig, type RainEntry, type RainMode } from '../../services/wordRain'
 
 // ---------- Tốc độ rơi và số mạng (người chơi chọn ở màn chọn bộ từ) ----------
 export type RainSpeed = 'slow' | 'normal' | 'fast' | 'faster'
@@ -20,9 +20,12 @@ export const speedOf = (id: string | undefined) => SPEEDS.find((s) => s.id === i
 export interface RainSetupState {
   deckId: string
   mode: RainMode
+  /** Kiểu "Nhìn nghĩa" và "Nghe": hiện sẵn chữ cái đầu trong mặt nạ chữ */
   firstLetter: boolean
   /** Kiểu "Nhìn chữ": hiện thêm nghĩa tiếng Việt dưới từ đang rơi */
   showMeaning: boolean
+  /** Kiểu "Nghe": hiện nghĩa tiếng Việt dưới thẻ (gợi ý) — mặc định tắt để luyện nghe thuần */
+  listenMeaning: boolean
   speed: RainSpeed
   lives: number
 }
@@ -39,6 +42,7 @@ export interface RainLaunch {
   prevBest: number
   speak: boolean
   firstLetter: boolean
+  /** Hiện nghĩa dưới thẻ đang rơi (kiểu Nhìn chữ: showMeaning; kiểu Nghe: listenMeaning) */
   showMeaning: boolean
 }
 
@@ -51,6 +55,7 @@ export const DEFAULT_SETUP: RainSetupState = {
   mode: 'word',
   firstLetter: true,
   showMeaning: true,
+  listenMeaning: false,
   speed: 'normal',
   lives: 5,
 }
@@ -63,9 +68,10 @@ export function loadSetup(): RainSetupState {
       const s = JSON.parse(raw) as Partial<RainSetupState>
       return {
         deckId: typeof s.deckId === 'string' ? s.deckId : DEFAULT_SETUP.deckId,
-        mode: s.mode === 'meaning' ? 'meaning' : 'word',
+        mode: asRainMode(s.mode),
         firstLetter: s.firstLetter !== false,
         showMeaning: s.showMeaning !== false,
+        listenMeaning: s.listenMeaning === true,
         speed: speedOf(s.speed).id,
         lives: LIVES_OPTIONS.find((n) => n === s.lives) ?? DEFAULT_SETUP.lives,
       }

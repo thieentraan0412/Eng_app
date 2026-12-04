@@ -2,7 +2,7 @@
 // Mỗi mục có `key` (chữ thường, thứ người chơi phải gõ) và `text` (chữ hiển thị,
 // CÙNG ĐỘ DÀI với key — chỉ khác hoa/thường) để tô phần đã gõ theo đúng vị trí.
 import type { Card } from './cloud/CloudApiClient'
-import type { RainEntry } from './wordRain'
+import type { RainEntry, RainMode } from './wordRain'
 import { sanitizeEnglishInput } from './englishInput'
 
 /** Một lượt chơi cần tối thiểu từng này từ (riêng "Ôn các từ bị lỡ" chỉ cần 1). */
@@ -67,8 +67,8 @@ function makeEntry(text: string, extra: Partial<RainEntry> = {}): RainEntry {
   return { key: t.toLowerCase(), text: t, ...extra }
 }
 
-/** Từ bộ thẻ. Kiểu "meaning" chỉ lấy thẻ có nghĩa. Bỏ trùng theo khoá. */
-export function entriesFromCards(cards: Card[], mode: 'word' | 'meaning', narrow = false): RainEntry[] {
+/** Từ bộ thẻ. Kiểu "meaning" chỉ lấy thẻ có nghĩa ("listen" lấy cả thẻ chưa có nghĩa). Bỏ trùng theo khoá. */
+export function entriesFromCards(cards: Card[], mode: RainMode, narrow = false): RainEntry[] {
   const seen = new Set<string>()
   const out: RainEntry[] = []
   for (const c of cards) {
@@ -111,7 +111,7 @@ export interface MaskCell {
 }
 
 /**
- * Mặt nạ gợi ý ở kiểu "Nhìn nghĩa": chữ đã gõ hiện ra; chữ cái đầu mỗi từ hiện sẵn
+ * Mặt nạ gợi ý ở kiểu "Nhìn nghĩa" và "Nghe": chữ đã gõ hiện ra; chữ cái đầu mỗi từ hiện sẵn
  * (nếu bật gợi ý); còn lại là dấu chấm giữa. Giữ khoảng trắng để thấy số từ.
  */
 export function hintMask(key: string, typedLen: number, firstLetter: boolean): MaskCell[] {

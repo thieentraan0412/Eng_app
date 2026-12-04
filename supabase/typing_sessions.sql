@@ -6,7 +6,7 @@ create table if not exists public.typing_sessions (
   id           uuid primary key default gen_random_uuid(),
   user_id      uuid not null references auth.users (id) on delete cascade,
   game         text not null default 'rain',       -- 'rain' = Mưa từ; sau này có thể thêm game khác
-  mode         text not null,                       -- 'word' (nhìn chữ) | 'meaning' (nhìn nghĩa)
+  mode         text not null,                       -- 'word' (nhìn chữ) | 'meaning' (nhìn nghĩa) | 'listen' (nghe)
   source_kind  text not null,                       -- 'deck' (bộ thẻ Từ vựng) | 'missed' (ôn các từ bị lỡ)
   source_key   text not null,                       -- 'deck:<id>' | 'missed'
   source_label text,                                -- tên bộ thẻ để hiện trong danh sách

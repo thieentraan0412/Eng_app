@@ -7,7 +7,13 @@
 // giao diện vẽ hiệu ứng / đọc từ / lưu kết quả.
 // ============================================================
 
-export type RainMode = 'word' | 'meaning'
+/** word = nhìn chữ gõ chữ · meaning = nhìn nghĩa gõ từ · listen = nghe từ (đọc to) rồi gõ */
+export type RainMode = 'word' | 'meaning' | 'listen'
+
+/** Đọc kiểu chơi đã lưu (localStorage, cột typing_sessions.mode); lạ / thiếu = 'word'. */
+export function asRainMode(v: unknown): RainMode {
+  return v === 'meaning' || v === 'listen' ? v : 'word'
+}
 
 export interface RainEntry {
   /** Chữ phải gõ (viết thường) */
@@ -146,11 +152,20 @@ export function levelParams(level: number, cfg: Pick<RainConfig, 'mode' | 'narro
     fallSec *= 1.3
     spawnSec *= 1.2
   }
+  // Kiểu "Nghe": phải chờ nghe hết từ mới gõ được, và mỗi từ được đọc lần lượt (không chồng
+  // tiếng) -> rơi chậm hơn, ra thưa hơn, ít thẻ trên màn hơn để nhớ được từ nào là từ nào
+  const listen = cfg.mode === 'listen'
+  if (listen) {
+    fallSec *= 1.4
+    spawnSec *= 1.6
+  }
   // Tốc độ người chơi chọn: rơi nhanh hơn thì từ mới cũng ra dày hơn cùng tỉ lệ
   const speed = cfg.speed && cfg.speed > 0 ? cfg.speed : 1
   fallSec /= speed
   spawnSec /= speed
-  const maxOnScreen = Math.min(cfg.narrow ? 5 : 8, 3 + Math.ceil(L / 2))
+  const maxOnScreen = listen
+    ? Math.min(cfg.narrow ? 4 : 6, 2 + Math.ceil(L / 2))
+    : Math.min(cfg.narrow ? 5 : 8, 3 + Math.ceil(L / 2))
   return { fallSec, spawnSec, maxOnScreen }
 }
 

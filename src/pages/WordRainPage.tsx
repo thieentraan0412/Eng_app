@@ -9,7 +9,8 @@ import { useEffect, useState } from 'react'
 import { CloudApi, type DeckStat, type TypingSession } from '../services/cloud/CloudApiClient'
 import { errText, isMissingSchema } from '../services/cloud/cloudError'
 import { entriesFromCards, MIN_POOL } from '../services/wordRainContent'
-import type { RainConfig, RainSummary } from '../services/wordRain'
+import { asRainMode, type RainConfig, type RainSummary } from '../services/wordRain'
+import { ttsSupported } from '../services/tts'
 import type { PageKey } from './pages'
 import RainSetup from './wordrain/RainSetup'
 import RainStage from './wordrain/RainStage'
@@ -38,7 +39,11 @@ const sourceKeyOf = (s: RainSetupState) => `deck:${s.deckId}`
 
 export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
   const [step, setStep] = useState<Step>('setup')
-  const [setup, setSetup] = useState<RainSetupState>(loadSetup)
+  // Máy / trình duyệt không đọc được tiếng Anh thì không chơi được kiểu Nghe -> về Nhìn chữ
+  const [setup, setSetup] = useState<RainSetupState>(() => {
+    const saved = loadSetup()
+    return saved.mode === 'listen' && !ttsSupported ? { ...saved, mode: 'word' } : saved
+  })
   const [speakOn, setSpeakOn] = useState(loadSpeak)
   const [decks, setDecks] = useState<DeckStat[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -79,7 +84,7 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
           const next = { ...prev }
           for (const x of r) {
             const d = (x.data ?? {}) as { speed?: string; lives?: number }
-            const k = bestKey(x.mode === 'meaning' ? 'meaning' : 'word', x.source_key, d.speed ?? 'normal', d.lives ?? 5)
+            const k = bestKey(asRainMode(x.mode), x.source_key, d.speed ?? 'normal', d.lives ?? 5)
             next[k] = Math.max(next[k] ?? 0, x.score)
           }
           return next
@@ -132,6 +137,10 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
 
   const start = async () => {
     setStartError(null)
+    if (setup.mode === 'listen' && !ttsSupported) {
+      setStartError('Máy hoặc trình duyệt này không đọc được tiếng Anh nên chưa chơi được kiểu "Nghe gõ từ".')
+      return
+    }
     setStarting(true)
     try {
       const narrow = isNarrowScreen()
@@ -157,7 +166,9 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
       }
       // rise: mỗi mạng mất, mặt nước dâng thêm một phần đường rơi (tổng cộng 17% khi hết mạng)
       const cfg: RainConfig = { mode, narrow, lives, wordsPerLevel: WORDS_PER_LEVEL, speed: speedOf(speed).mult, rise: lives > 1 ? 0.17 / lives : 0 }
-      play({ pool, cfg, kind: 'deck', sourceKey, sourceLabel, speed, prevBest, speak: speakOn, firstLetter: setup.firstLetter, showMeaning: setup.showMeaning })
+      // Nghĩa dưới thẻ: kiểu Nghe có tuỳ chọn riêng (mặc định tắt), kiểu Nhìn chữ dùng showMeaning
+      const showMeaning = mode === 'listen' ? setup.listenMeaning : setup.showMeaning
+      play({ pool, cfg, kind: 'deck', sourceKey, sourceLabel, speed, prevBest, speak: speakOn, firstLetter: setup.firstLetter, showMeaning })
     } catch (e) {
       setStartError(errText(e))
     } finally {
