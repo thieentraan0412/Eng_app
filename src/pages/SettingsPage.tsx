@@ -16,6 +16,13 @@ import {
   ttsSupported,
   voiceLabel,
 } from '../services/tts'
+import {
+  DIRECTION_LABEL,
+  REVIEW_DIRECTIONS,
+  loadDirection,
+  saveDirection,
+  type ReviewDirection,
+} from '../services/reviewPrefs'
 import { listFolders, type Folder } from '../services/cloud/sentenceCloud'
 import {
   DISPLAY_OPTIONS,
@@ -78,12 +85,12 @@ export default function SettingsPage() {
   const [appVersion, setAppVersion] = useState(__APP_VERSION__)
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
   // Tùy chọn phiên ôn — dùng chung khóa localStorage với trang Ôn tập
-  const [frontVi, setFrontVi] = useState(localStorage.getItem('fc_front_vi') === '1')
+  const [direction, setDirection] = useState<ReviewDirection>(loadDirection)
   const [autoSpeak, setAutoSpeak] = useState(localStorage.getItem('fc_autospeak') !== '0')
 
-  const chooseFront = (vi: boolean) => {
-    setFrontVi(vi)
-    localStorage.setItem('fc_front_vi', vi ? '1' : '0')
+  const chooseDirection = (d: ReviewDirection) => {
+    setDirection(d)
+    saveDirection(d)
   }
   const toggleAutoSpeak = () => {
     const next = !autoSpeak
@@ -849,16 +856,22 @@ export default function SettingsPage() {
           </span>
           <span className="set-main">
             <span className="set-title">Chiều ôn mặc định</span>
-            <span className="set-desc">Áp dụng khi bắt đầu một phiên ôn mới</span>
+            <span className="set-desc">
+              Áp dụng khi bắt đầu một phiên ôn mới
+              {ttsSupported && ' · Nghe → Anh: chỉ phát âm từ, bạn nghe rồi gõ lại'}
+            </span>
           </span>
           <span className="set-side">
             <select
               className="set-select"
-              value={frontVi ? 'vi' : 'en'}
-              onChange={(e) => chooseFront(e.target.value === 'vi')}
+              value={direction}
+              onChange={(e) => chooseDirection(e.target.value as ReviewDirection)}
             >
-              <option value="en">Anh → Việt</option>
-              <option value="vi">Việt → Anh</option>
+              {REVIEW_DIRECTIONS.map((d) => (
+                <option key={d} value={d}>
+                  {DIRECTION_LABEL[d]}
+                </option>
+              ))}
             </select>
           </span>
         </div>

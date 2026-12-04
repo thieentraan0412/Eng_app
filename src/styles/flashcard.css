@@ -675,6 +675,118 @@
   height: 14px;
 }
 
+/* ---------- Chiều Nghe → Anh: loa phát âm thay cho chữ ở mặt trước ---------- */
+.rev-listen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.rev-listen-play {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border));
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary);
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s, transform 0.14s;
+}
+.rev-listen-play:hover {
+  border-color: var(--primary);
+}
+.rev-listen-play:active {
+  transform: scale(0.96);
+}
+.rev-listen-play .ico {
+  width: 30px;
+  height: 30px;
+}
+/* Đang đọc: nút đầy màu + vòng sóng lan ra (tắt khi máy bật giảm chuyển động) */
+.rev-listen-play.is-say {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.rev-listen-play.is-say::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  border: 2px solid var(--primary);
+  animation: rev-say 1.1s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes rev-say {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rev-listen-play.is-say::after {
+    animation: none;
+    opacity: 0.35;
+    transform: scale(1.14);
+  }
+}
+.rev-listen-play:focus-visible,
+.rev-listen-slow:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+.rev-listen-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+.rev-listen-slow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.rev-listen-slow:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+.rev-listen-slow.is-say {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.rev-listen-slow .ico {
+  width: 13.5px;
+  height: 13.5px;
+}
+/* Phiên âm cạnh đáp án ở mặt sau (chiều Nghe) */
+.rev-phonetic {
+  font-size: 14px;
+  color: var(--text-soft);
+}
+
 /* ---------- Mặt sau (mockup .fc-back) ---------- */
 .rev-back {
   --meta-key-w: 100px; /* mốc cột chung cho nhãn ↔ giá trị */
@@ -1102,6 +1214,14 @@
   }
   .rev-answer-word {
     font-size: 23px;
+  }
+  .rev-listen-play {
+    width: 64px;
+    height: 64px;
+  }
+  .rev-listen-play .ico {
+    width: 27px;
+    height: 27px;
   }
   .rev-meaning {
     font-size: 17px;

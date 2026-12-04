@@ -1,9 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type TouchEvent } from 'react'
 import { CloudApi, type Deck, type Card } from '../services/cloud/CloudApiClient'
 import { previewInterval, type Rating } from '../services/srs'
-import { speak, stopSpeaking, ttsSupported } from '../services/tts'
+import { speak, stopSpeaking, ttsSupported, unlockSpeech } from '../services/tts'
+import {
+  DIRECTION_LABEL,
+  REVIEW_DIRECTIONS,
+  loadDirection,
+  nextDirection,
+  saveDirection,
+  type ReviewDirection,
+} from '../services/reviewPrefs'
 import { track } from '../services/studyTracker'
-import Icon from '../components/Icon'
+import Icon, { type IconName } from '../components/Icon'
 import ConfirmDialog from '../components/ConfirmDialog'
 import '../styles/flashcard.css'
 
@@ -51,6 +59,10 @@ function todayLocal(): string {
   ).padStart(2, '0')}`
 }
 
+// Chiều Nghe: độ dài từ để đoán chính tả — số chữ cái (bỏ khoảng trắng) và số từ.
+const wordLetters = (w: string) => w.replace(/\s/g, '').length
+const wordParts = (w: string) => w.trim().split(/\s+/).filter(Boolean).length
+
 // Tìm ký tự đầu tiên người dùng nhập sai hoặc còn thiếu.
 function firstMismatchIndex(answer: string, input: string): number {
   const expected = answer.toLocaleLowerCase()
@@ -64,6 +76,20 @@ function firstMismatchIndex(answer: string, input: string): number {
 // Bộ "Từ đã lưu khi đọc" — hiện icon bóng đèn thay chữ cái đầu (giống mockup)
 const SAVED_DECK_NAME = 'Từ đã lưu khi đọc'
 
+const DIRECTION_ICON: Record<ReviewDirection, IconName> = {
+  en: 'repeat',
+  vi: 'lang',
+  listen: 'headphone',
+}
+const DIRECTION_TITLE: Record<ReviewDirection, string> = {
+  en: 'Mặt trước hiện từ tiếng Anh',
+  vi: 'Mặt trước hiện nghĩa tiếng Việt — gõ ra từ tiếng Anh',
+  listen: 'Mặt trước chỉ phát âm từ — nghe rồi gõ lại từ tiếng Anh',
+}
+// Tốc độ đọc ở chiều Nghe: bình thường / chậm (nút "Nghe chậm", và khi gõ sai)
+const SAY_RATE = 0.95
+const SAY_RATE_SLOW = 0.6
+
 export default function FlashcardPage() {
   // Kèm danh sách thẻ từng bộ để hiện tiến độ: đã học bao nhiêu / đến hạn bao nhiêu
   const [decks, setDecks] = useState<{ deck: Deck; cards: Card[] }[] | null>(null)
@@ -72,8 +98,8 @@ export default function FlashcardPage() {
   const [rvMap, setRvMap] = useState<Map<string, ReviewSaved>>(() => new Map())
   // Số thẻ đã ôn hôm nay — cho vòng tròn tiến độ ở dải tổng quan
   const [reviewedToday, setReviewedToday] = useState(0)
-  // Chiều học chọn trước khi vào phiên (dùng chung khóa với ReviewSession)
-  const [frontVi, setFrontVi] = useState(() => localStorage.getItem('fc_front_vi') === '1')
+  // Chiều học chọn trước khi vào phiên (dùng chung khóa với ReviewSession và Cài đặt)
+  const [direction, setDirection] = useState<ReviewDirection>(loadDirection)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
@@ -115,9 +141,16 @@ export default function FlashcardPage() {
     }
   }, [session, reloadKey]) // quay lại từ phiên ôn -> tải lại số liệu mới nhất
 
-  const pickDirection = (vi: boolean) => {
-    setFrontVi(vi)
-    localStorage.setItem('fc_front_vi', vi ? '1' : '0')
+  const pickDirection = (d: ReviewDirection) => {
+    setDirection(d)
+    saveDirection(d)
+  }
+
+  // Chiều Nghe: thẻ đầu tiên tự đọc khi phiên vừa mở. Safari iOS chỉ cho tự đọc sau một
+  // lượt đọc nằm trong thao tác bấm -> mở khóa giọng đọc ngay lúc bấm vào bộ.
+  const openSession = (deck: Deck) => {
+    if (direction === 'listen') unlockSpeech()
+    setSession(deck)
   }
 
   if (session) {
@@ -157,21 +190,18 @@ export default function FlashcardPage() {
           <h1>Ôn tập</h1>
           <p>Lịch lặp lại ngắt quãng (SRS) — chọn một bộ để ôn những thẻ đến hạn hôm nay.</p>
         </div>
-        <div className="fc-seg">
-          <button
-            className={frontVi ? '' : 'is-active'}
-            onClick={() => pickDirection(false)}
-            title="Mặt trước hiện từ tiếng Anh"
-          >
-            <Icon name="repeat" /> Anh → Việt
-          </button>
-          <button
-            className={frontVi ? 'is-active' : ''}
-            onClick={() => pickDirection(true)}
-            title="Mặt trước hiện nghĩa tiếng Việt"
-          >
-            <Icon name="lang" /> Việt → Anh
-          </button>
+        <div className="fc-seg" role="group" aria-label="Chiều học">
+          {REVIEW_DIRECTIONS.map((d) => (
+            <button
+              key={d}
+              className={direction === d ? 'is-active' : ''}
+              aria-pressed={direction === d}
+              onClick={() => pickDirection(d)}
+              title={DIRECTION_TITLE[d]}
+            >
+              <Icon name={DIRECTION_ICON[d]} /> {DIRECTION_LABEL[d]}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -197,7 +227,7 @@ export default function FlashcardPage() {
           {topDue && (
             <button
               className="fc-btn fc-btn-primary fc-btn-lg"
-              onClick={() => setSession(topDue.deck)}
+              onClick={() => openSession(topDue.deck)}
               title={`Mở bộ nhiều thẻ đến hạn nhất: ${topDue.deck.name}`}
             >
               <Icon name="play" /> Ôn ngay
@@ -233,7 +263,7 @@ export default function FlashcardPage() {
                 key={deck.id}
                 className="fc-deck"
                 disabled={cards.length === 0}
-                onClick={() => setSession(deck)}
+                onClick={() => openSession(deck)}
               >
                 <span className="fc-deck-top">
                   <span className="fc-deck-mark">
@@ -337,8 +367,17 @@ function ReviewSession({
   const [error, setError] = useState<string | null>(null)
   // Chế độ "học lại": ôn qua tất cả thẻ, KHÔNG cập nhật lịch SRS
   const [practice, setPractice] = useState(false)
-  // Chiều thẻ: false = Anh→Việt (mặc định); true = Việt→Anh (mặt trước hiện nghĩa)
-  const [frontVi, setFrontVi] = useState(() => localStorage.getItem('fc_front_vi') === '1')
+  // Chiều thẻ: Anh→Việt (mặc định) · Việt→Anh (mặt trước hiện nghĩa)
+  //           · Nghe→Anh (mặt trước chỉ phát âm từ, nghe rồi gõ lại)
+  const [direction, setDirection] = useState<ReviewDirection>(loadDirection)
+  const frontVi = direction === 'vi'
+  const listen = direction === 'listen'
+  // Mặt trước che từ tiếng Anh (Việt→Anh, Nghe→Anh) -> có gợi ý lộ dần chữ cái
+  const hideWord = direction !== 'en'
+  // Chiều Nghe: đang đọc kiểu nào (để sáng nút loa tương ứng)
+  const [saying, setSaying] = useState<'normal' | 'slow' | null>(null)
+  const sayTokenRef = useRef(0)
+  const sayTimerRef = useRef<number | null>(null)
   // Câu ví dụ của riêng bạn — nhập ở mặt sau thẻ, lưu thêm vào ví dụ của thẻ
   const [myEx, setMyEx] = useState('')
   const [savingEx, setSavingEx] = useState(false)
@@ -416,13 +455,14 @@ function ReviewSession({
     })
   }
 
+  // Đổi chiều: Anh→Việt → Việt→Anh → Nghe→Anh (nếu máy có giọng đọc) → Anh→Việt…
   const toggleFront = () => {
+    const next = nextDirection(direction)
     resetCardInput()
-    setFrontVi((v) => {
-      const nv = !v
-      localStorage.setItem('fc_front_vi', nv ? '1' : '0')
-      return nv
-    })
+    stopSpeaking()
+    if (next === 'listen') unlockSpeech()
+    setDirection(next)
+    saveDirection(next)
     setFlipped(false)
   }
 
@@ -438,6 +478,7 @@ function ReviewSession({
         window.clearTimeout(answerAdvanceTimerRef.current)
         answerAdvanceTimerRef.current = null
       }
+      if (sayTimerRef.current !== null) window.clearTimeout(sayTimerRef.current)
       stopSpeaking()
     }
   }, [])
@@ -494,6 +535,27 @@ function ReviewSession({
   activeCardIdRef.current = current?.id ?? null
   const typed = current && typedEntry.cardId === current.id ? typedEntry.value : ''
 
+  // Đọc từ của thẻ đang học (chiều Nghe; chậm = nút "Nghe chậm" / vừa gõ sai).
+  // Đèn nút loa tắt khi đọc xong hoặc bị ngắt (lượt đọc khác chen vào). Có giọng không
+  // báo xong -> hẹn giờ dự phòng để đèn không sáng mãi.
+  const sayWord = (slow = false) => {
+    if (!current) return
+    const token = ++sayTokenRef.current
+    const finish = () => {
+      if (sayTokenRef.current !== token || !mountedRef.current) return
+      if (sayTimerRef.current !== null) window.clearTimeout(sayTimerRef.current)
+      sayTimerRef.current = null
+      setSaying(null)
+    }
+    if (sayTimerRef.current !== null) window.clearTimeout(sayTimerRef.current)
+    sayTimerRef.current = window.setTimeout(
+      finish,
+      (slow ? 2600 : 1600) + current.word.length * (slow ? 220 : 140),
+    )
+    setSaying(slow ? 'slow' : 'normal')
+    speak(current.word, slow ? SAY_RATE_SLOW : SAY_RATE, finish)
+  }
+
   // Các thẻ đã học qua trong bộ này (tích lũy vĩnh viễn — hiện "Đã học x/y" ở danh sách)
   const seen = useRef<Set<string>>(new Set())
   useEffect(() => {
@@ -535,21 +597,26 @@ function ReviewSession({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id])
 
-  // Tự focus vào ô gõ từ tiếng Anh mỗi khi qua thẻ mới (cả 2 chiều học)
-  useEffect(() => {
-    if (!flipped && current && showTyping) answerRef.current?.focus()
-  }, [idx, frontVi, flipped, current, showTyping])
+  // Chiều Nghe luôn có ô gõ (nghe rồi gõ lại chính là bài tập); 2 chiều kia bật/tắt bằng "Gõ từ"
+  const typingOn = showTyping || listen
 
-  // Mỗi lần trạng thái hiển thị của thẻ thay đổi, luôn phát từ tiếng Anh nếu:
-  // - tự phát âm đang bật; và
-  // - từ tiếng Anh đang hiện (Anh→Việt luôn hiện, Việt→Anh chỉ hiện sau khi lật).
+  // Tự focus vào ô gõ từ tiếng Anh mỗi khi qua thẻ mới (mọi chiều học)
+  useEffect(() => {
+    if (!flipped && current && typingOn) answerRef.current?.focus()
+  }, [idx, direction, flipped, current, typingOn])
+
+  // Mỗi lần trạng thái hiển thị của thẻ thay đổi, phát từ tiếng Anh nếu:
+  // - chiều Nghe, mặt trước: LUÔN đọc (đó là đề bài, không phụ thuộc nút tự phát âm);
+  // - còn lại: tự phát âm đang bật và từ tiếng Anh đang hiện (Anh→Việt luôn hiện,
+  //   Việt→Anh / Nghe→Anh chỉ hiện sau khi lật).
   // Hẹn sang lượt render kế tiếp để thẻ đã xuất hiện hoàn chỉnh rồi mới phát âm.
   useEffect(() => {
-    if (!autoSpeak || !current || (frontVi && !flipped)) return
-    const timer = window.setTimeout(() => speak(current.word), 0)
+    if (!current) return
+    if (!(listen && !flipped) && !(autoSpeak && (!hideWord || flipped))) return
+    const timer = window.setTimeout(() => (listen ? sayWord() : speak(current.word)), 0)
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idx, flipped, frontVi, autoSpeak, current?.id])
+  }, [idx, flipped, direction, autoSpeak, current?.id])
 
   // Bật/tắt tự phát âm (nhớ lựa chọn); tắt thì ngừng đọc ngay,
   // bật lại thì đọc luôn từ đang thấy (nếu từ đang hiển thị)
@@ -558,7 +625,7 @@ function ReviewSession({
     setAutoSpeak(next)
     localStorage.setItem('fc_autospeak', next ? '1' : '0')
     if (!next) stopSpeaking()
-    else if (current && (!frontVi || flipped)) speak(current.word)
+    else if (current && (!hideWord || flipped)) speak(current.word)
   }
 
   // So khớp đáp án tiếng Anh (bỏ hoa/thường, khoảng trắng thừa)
@@ -590,7 +657,12 @@ function ReviewSession({
 
   // Nhấn Enter mà chưa đúng -> báo sai để người dùng thử lại
   const checkAnswer = () => {
-    if (!current || !typed.trim() || isComposingRef.current) return
+    if (!current || isComposingRef.current) return
+    // Chiều Nghe: Enter khi ô còn trống = nghe lại
+    if (!typed.trim()) {
+      if (listen) sayWord()
+      return
+    }
     if (norm(typed) === norm(current.word)) {
       setAnswerState('correct')
       scheduleNextCard()
@@ -598,6 +670,8 @@ function ReviewSession({
       setAnswerState('wrong')
       // Chấm sai thì tự mở ngay chữ đầu tiên tại vị trí sai/còn thiếu.
       setHintLevel(1)
+      // Chiều Nghe: đọc chậm lại để nghe kỹ từng âm
+      if (listen) sayWord(true)
     }
   }
 
@@ -827,6 +901,14 @@ function ReviewSession({
       // Hộp xác nhận tự xử lý Esc; không cho phím tắt phía sau đổi/lật thẻ.
       if (deleteTarget) return
       if (!current) return
+      // Ctrl+Space: nghe lại từ — dùng được cả khi đang gõ trong ô nhập.
+      // Chiều Nghe: Ctrl+Shift+Space = nghe chậm. Việt→Anh: chỉ khi đã lật (không lộ đáp án).
+      if (e.code === 'Space' && e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault()
+        if (listen) sayWord(e.shiftKey)
+        else if (!hideWord || flipped) speak(current.word)
+        return
+      }
       // Đang gõ trong ô nhập (VD: ô câu ví dụ) -> không kích hoạt phím tắt
       const t = e.target as HTMLElement
       if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') {
@@ -859,7 +941,7 @@ function ReviewSession({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, flipped, deleteTarget])
+  }, [current, flipped, deleteTarget, direction])
 
   if (error && !queue) {
     return (
@@ -971,15 +1053,21 @@ function ReviewSession({
             className="rev-toggle is-active"
             onClick={toggleFront}
             disabled={ratingCard}
-            title="Đổi chiều học"
+            title={`Đổi chiều học — bấm để chuyển sang ${DIRECTION_LABEL[nextDirection(direction)]}`}
           >
-            <Icon name={frontVi ? 'lang' : 'repeat'} /> {frontVi ? 'Việt → Anh' : 'Anh → Việt'}
+            <Icon name={DIRECTION_ICON[direction]} /> {DIRECTION_LABEL[direction]}
           </button>
           <button
-            className={showTyping ? 'rev-toggle is-active' : 'rev-toggle'}
+            className={typingOn ? 'rev-toggle is-active' : 'rev-toggle'}
             onClick={toggleTyping}
-            disabled={ratingCard}
-            title={showTyping ? 'Đang hiện ô gõ từ — bấm để ẩn' : 'Ô gõ từ đang ẩn — bấm để hiện'}
+            disabled={ratingCard || listen}
+            title={
+              listen
+                ? 'Chiều Nghe → Anh luôn có ô gõ từ'
+                : showTyping
+                  ? 'Đang hiện ô gõ từ — bấm để ẩn'
+                  : 'Ô gõ từ đang ẩn — bấm để hiện'
+            }
           >
             <Icon name="keyboard" /> Gõ từ
           </button>
@@ -1008,25 +1096,62 @@ function ReviewSession({
           }}
         >
           <div className="rev-front">
-            <div className="rev-word-row">
-              {frontVi ? (
-                <span className="rev-word">{current.meaning || '(chưa có nghĩa)'}</span>
-              ) : (
-                <>
-                  <span className="rev-word">{current.word}</span>
+            {listen ? (
+              // Chiều Nghe: không hiện chữ — chỉ có loa phát âm + độ dài từ để đoán chính tả
+              <div className="rev-listen">
+                <button
+                  type="button"
+                  className={saying === 'normal' ? 'rev-listen-play is-say' : 'rev-listen-play'}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    sayWord()
+                  }}
+                  title="Nghe lại (Ctrl+Space)"
+                  aria-label="Nghe lại từ"
+                >
+                  <Icon name="speak" />
+                </button>
+                <div className="rev-listen-meta">
+                  <span>
+                    {wordLetters(current.word)} chữ cái
+                    {wordParts(current.word) > 1 && ` · ${wordParts(current.word)} từ`}
+                  </span>
                   {current.pos && <span className="rev-pos">{current.pos}</span>}
-                  <SpeakToggle on={autoSpeak} onToggle={toggleAutoSpeak} />
-                </>
-              )}
-            </div>
+                  <button
+                    type="button"
+                    className={saying === 'slow' ? 'rev-listen-slow is-say' : 'rev-listen-slow'}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      sayWord(true)
+                    }}
+                    title="Nghe chậm (Ctrl+Shift+Space)"
+                  >
+                    <Icon name="headphone" /> Nghe chậm
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rev-word-row">
+                {frontVi ? (
+                  <span className="rev-word">{current.meaning || '(chưa có nghĩa)'}</span>
+                ) : (
+                  <>
+                    <span className="rev-word">{current.word}</span>
+                    {current.pos && <span className="rev-pos">{current.pos}</span>}
+                    <SpeakToggle on={autoSpeak} onToggle={toggleAutoSpeak} />
+                  </>
+                )}
+              </div>
+            )}
 
             {!flipped && (
               <>
-                {/* Ô gõ từ tiếng Anh — cả 2 chiều học (ẩn/hiện bằng nút "Gõ từ"):
+                {/* Ô gõ từ tiếng Anh — mọi chiều học (ẩn/hiện bằng nút "Gõ từ"; chiều Nghe luôn hiện):
                     · Việt→Anh: nhớ lại từ theo nghĩa (có gợi ý lộ dần chữ cái)
+                    · Nghe→Anh: gõ lại từ vừa nghe (có gợi ý; Enter khi ô trống = nghe lại)
                     · Anh→Việt: gõ lại từ đang thấy để nhớ mặt chữ/chính tả
                     Gõ đúng (hoặc Enter khi đúng) -> tự sang từ khác */}
-                {showTyping && (
+                {typingOn && (
                   <form
                     className={`rev-typing ${answerState}`}
                     onClick={(e) => e.stopPropagation()}
@@ -1041,7 +1166,13 @@ function ReviewSession({
                       autoFocus
                       autoComplete="off"
                       name={`flashcard-answer-${current.id}`}
-                      placeholder={frontVi ? 'Gõ từ tiếng Anh…' : 'Gõ lại từ để nhớ chính tả…'}
+                      placeholder={
+                        listen
+                          ? 'Gõ từ bạn vừa nghe…'
+                          : frontVi
+                            ? 'Gõ từ tiếng Anh…'
+                            : 'Gõ lại từ để nhớ chính tả…'
+                      }
                       value={typed}
                       onFocus={(e) => {
                         // HMR/IME đôi khi giữ giá trị nội bộ của input cũ dù React đã reset state.
@@ -1090,8 +1221,8 @@ function ReviewSession({
                       </span>
                     )}
 
-                    {/* Gợi ý chỉ có nghĩa ở chiều Việt→Anh (chiều Anh→Việt từ đã hiện sẵn) */}
-                    {frontVi && answerState !== 'correct' && (
+                    {/* Gợi ý chỉ có nghĩa khi từ đang bị che (chiều Anh→Việt từ đã hiện sẵn) */}
+                    {hideWord && answerState !== 'correct' && (
                       <div className="rev-hint-row">
                         <button
                           type="button"
@@ -1112,7 +1243,7 @@ function ReviewSession({
                 )}
                 <p className="rev-hint">
                   <Icon name="eye" /> Bấm thẻ hoặc <span className="fc-kbd">Tab</span> để xem{' '}
-                  {frontVi ? 'từ tiếng Anh' : 'nghĩa'}
+                  {listen ? 'từ và nghĩa' : frontVi ? 'từ tiếng Anh' : 'nghĩa'}
                 </p>
               </>
             )}
@@ -1120,13 +1251,18 @@ function ReviewSession({
 
           {flipped && (
             <div className="rev-back">
-              {frontVi ? (
+              {hideWord && (
                 <div className="rev-answer">
                   <span className="rev-answer-word">{current.word}</span>
                   {current.pos && <span className="rev-pos">{current.pos}</span>}
+                  {listen && current.phonetic && (
+                    <span className="rev-phonetic">{current.phonetic}</span>
+                  )}
                   <SpeakToggle on={autoSpeak} onToggle={toggleAutoSpeak} />
                 </div>
-              ) : (
+              )}
+              {/* Việt→Anh: nghĩa đã ở mặt trước. Nghe→Anh: hiện cả từ lẫn nghĩa */}
+              {!frontVi && (
                 <div className="rev-meaning">{current.meaning || '(chưa có nghĩa)'}</div>
               )}
               <ExtraBlock label="Collocation" value={current.collocation} />
@@ -1194,6 +1330,12 @@ function ReviewSession({
           <span>
             <span className="fc-kbd">Tab</span> lật thẻ
           </span>
+          {listen && (
+            <span>
+              <span className="fc-kbd">Ctrl</span>
+              <span className="fc-kbd">Space</span> nghe lại
+            </span>
+          )}
           <span>
             <span className="fc-kbd">1</span>
             <span className="fc-kbd">2</span>
