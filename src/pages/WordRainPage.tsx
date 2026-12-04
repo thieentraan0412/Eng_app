@@ -155,7 +155,8 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
           /* chưa có bảng / mạng lỗi -> dùng kỷ lục trên máy */
         }
       }
-      const cfg: RainConfig = { mode, narrow, lives, wordsPerLevel: WORDS_PER_LEVEL, speed: speedOf(speed).mult }
+      // rise: mỗi mạng mất, mặt nước dâng thêm một phần đường rơi (tổng cộng 17% khi hết mạng)
+      const cfg: RainConfig = { mode, narrow, lives, wordsPerLevel: WORDS_PER_LEVEL, speed: speedOf(speed).mult, rise: lives > 1 ? 0.17 / lives : 0 }
       play({ pool, cfg, kind: 'deck', sourceKey, sourceLabel, speed, prevBest, speak: speakOn, firstLetter: setup.firstLetter, showMeaning: setup.showMeaning })
     } catch (e) {
       setStartError(errText(e))

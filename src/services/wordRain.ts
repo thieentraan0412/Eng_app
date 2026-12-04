@@ -66,6 +66,11 @@ export interface RainConfig {
   speed?: number
   /** Chơi hết danh sách một lượt thì dừng (ôn từ bị lỡ); không có = chơi tới khi hết mạng */
   finite?: boolean
+  /**
+   * "Nước dâng": mỗi mạng mất, mặt nước (vạch chạm đáy) dâng lên thêm chừng này phần đường rơi,
+   * nên từ sau chạm nước sớm hơn. 0 / không có = vạch đáy cố định.
+   */
+  rise?: number
 }
 
 export type RainPhase = 'ready' | 'countdown' | 'playing' | 'paused' | 'over'
@@ -147,6 +152,11 @@ export function levelParams(level: number, cfg: Pick<RainConfig, 'mode' | 'narro
   spawnSec /= speed
   const maxOnScreen = Math.min(cfg.narrow ? 5 : 8, 3 + Math.ceil(L / 2))
   return { fallSec, spawnSec, maxOnScreen }
+}
+
+/** Vạch chạm đáy hiện tại (tỉ lệ đường rơi): 1 khi chưa mất mạng, thấp dần theo mực nước dâng. */
+export function floorOf(s: Pick<RainState, 'lives'>, cfg: Pick<RainConfig, 'lives' | 'rise'>): number {
+  return 1 - (cfg.rise ?? 0) * Math.max(0, cfg.lives - s.lives)
 }
 
 /** Hệ số combo: ×1 → ×1,5 → ×2 → ×2,5 → ×3, tăng mỗi 5 từ liên tiếp. */
@@ -255,17 +265,28 @@ function pickEntry(s: RainState, cfg: RainConfig, rng: Rng): RainEntry | null {
   }
   const recentCap = Math.min(4, Math.max(0, s.pool.length - 1))
   const recent = new Set(s.recent.slice(-recentCap))
-  let fallback = -1
+  // Ưu tiên từ có chữ cái đầu chưa có trên màn: gõ chữ đầu là khoá đúng một từ.
+  // Không có từ nào như vậy thì vẫn thả từ khác (miễn không đụng nhau) để màn không thưa.
+  const firsts = new Set<string>()
+  for (const it of s.items) for (const k of keysOf(it.entry)) firsts.add(k[0])
+  const fresh = (e: RainEntry) => keysOf(e).every((k) => !firsts.has(k[0]))
+  let recentAt = -1
+  let sharedAt = -1
   for (let i = 0; i < s.queue.length; i++) {
     const e = s.queue[i]
     if (clashes(e, s.items, cfg.mode)) continue
     if (recent.has(e.key)) {
-      if (fallback < 0) fallback = i
+      if (recentAt < 0) recentAt = i
+      continue
+    }
+    if (!fresh(e)) {
+      if (sharedAt < 0) sharedAt = i
       continue
     }
     return s.queue.splice(i, 1)[0]
   }
-  return fallback >= 0 ? s.queue.splice(fallback, 1)[0] : null
+  const at = sharedAt >= 0 ? sharedAt : recentAt
+  return at >= 0 ? s.queue.splice(at, 1)[0] : null
 }
 
 function pickLane(s: RainState, lanes: number, rng: Rng): number {
@@ -314,11 +335,11 @@ export function stepRain(s: RainState, dtMs: number, cfg: RainConfig, rng: Rng =
   if (s.phase !== 'playing') return events
 
   s.clockMs += dtMs
-  // Rơi + chạm đáy
+  // Rơi + chạm đáy (mặt nước dâng theo số mạng đã mất nếu cfg.rise > 0)
   for (let i = s.items.length - 1; i >= 0; i--) {
     const it = s.items[i]
     it.y += dtMs / 1000 / it.fallSec
-    if (it.y < 1) continue
+    if (it.y < floorOf(s, cfg)) continue
     s.items.splice(i, 1)
     s.lives = Math.max(0, s.lives - 1)
     s.combo = 0

@@ -358,6 +358,20 @@ const ICONS = {
   heart: (
     <path d="M12 20.2s-7.6-4.5-7.6-10a4.3 4.3 0 0 1 7.6-2.8 4.3 4.3 0 0 1 7.6 2.8c0 5.5-7.6 10-7.6 10Z" />
   ),
+  // Loa đã tắt (nút âm thanh của Mưa từ)
+  mute: (
+    <>
+      <path d="M11 5.2 6.4 9.2H2.8v5.6h3.6L11 18.8Z" />
+      <path d="m15.6 9.6 4.8 4.8M20.4 9.6l-4.8 4.8" />
+    </>
+  ),
+  // Giọt nước (Mưa từ: để rơi xuống nước)
+  drop: (
+    <>
+      <path d="M12 3.2s-6.2 6.7-6.2 11a6.2 6.2 0 0 0 12.4 0c0-4.3-6.2-11-6.2-11Z" />
+      <path d="M9.2 14.6a2.9 2.9 0 0 0 2.4 2.7" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>
 
 export type IconName = keyof typeof ICONS
