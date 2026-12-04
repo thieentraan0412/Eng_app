@@ -560,8 +560,11 @@ img,svg{display:block;max-width:100%}
 .anim-1{animation-delay:40ms} .anim-2{animation-delay:80ms}
 .anim-3{animation-delay:120ms} .anim-4{animation-delay:160ms}
 
+/* Giảm chuyển động theo máy. Trang nào cho người dùng chủ động bật lại hiệu ứng (vd. màn chơi Mưa từ)
+   thì đặt data-motion="full" trên <html> để bỏ qua quy tắc này. */
 @media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+  :root:not([data-motion=full]) *,:root:not([data-motion=full]) *::before,:root:not([data-motion=full]) *::after{
+    animation-duration:.01ms!important;transition-duration:.01ms!important}
 }
 
 /* ============================================================================
