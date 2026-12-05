@@ -4,10 +4,16 @@ import { previewInterval, type Rating } from '../services/srs'
 import { speak, stopSpeaking, ttsSupported, unlockSpeech } from '../services/tts'
 import {
   DIRECTION_LABEL,
+  LISTEN_REPEAT_LABEL,
   REVIEW_DIRECTIONS,
+  listenTimes,
   loadDirection,
+  loadListenRepeat,
   nextDirection,
+  nextListenRepeat,
   saveDirection,
+  saveListenRepeat,
+  type ListenRepeat,
   type ReviewDirection,
 } from '../services/reviewPrefs'
 import { track } from '../services/studyTracker'
@@ -89,6 +95,16 @@ const DIRECTION_TITLE: Record<ReviewDirection, string> = {
 // Tốc độ đọc ở chiều Nghe: bình thường / chậm (nút "Nghe chậm", và khi gõ sai)
 const SAY_RATE = 0.95
 const SAY_RATE_SLOW = 0.6
+// Chiều Nghe đọc lặp (Cài đặt "Số lần đọc"): nghỉ giữa hai lượt đọc. Kiểu "đến khi gõ đúng"
+// nghỉ lâu hơn để kịp gõ; đang gõ dở thì hoãn lượt kế tới khi ngừng gõ một chút.
+const REPEAT_GAP_MS = 1200
+const REPEAT_GAP_UNTIL_MS = 2800
+const REPEAT_TYPING_IDLE_MS = 1200
+const LISTEN_REPEAT_TITLE: Record<ListenRepeat, string> = {
+  once: 'Đọc 1 lần khi thẻ hiện',
+  multi: 'Đọc nhiều lần liền khi thẻ hiện',
+  until: 'Đọc lặp lại đến khi bạn gõ đúng',
+}
 
 export default function FlashcardPage() {
   // Kèm danh sách thẻ từng bộ để hiện tiến độ: đã học bao nhiêu / đến hạn bao nhiêu
@@ -378,6 +394,13 @@ function ReviewSession({
   const [saying, setSaying] = useState<'normal' | 'slow' | null>(null)
   const sayTokenRef = useRef(0)
   const sayTimerRef = useRef<number | null>(null)
+  // Chiều Nghe: số lần đọc (1 lần / nhiều lần / đến khi gõ đúng) — dùng chung với Cài đặt
+  const [listenRepeat, setListenRepeat] = useState<ListenRepeat>(loadListenRepeat)
+  // Số lượt còn phải đọc thêm trong vòng lặp hiện tại (Infinity = đến khi gõ đúng)
+  const repeatLeftRef = useRef(0)
+  const repeatTimerRef = useRef<number | null>(null)
+  // Lần gõ gần nhất — đang gõ dở thì hoãn lượt đọc lặp kế tiếp
+  const lastTypeAtRef = useRef(0)
   // Câu ví dụ của riêng bạn — nhập ở mặt sau thẻ, lưu thêm vào ví dụ của thẻ
   const [myEx, setMyEx] = useState('')
   const [savingEx, setSavingEx] = useState(false)
@@ -535,25 +558,80 @@ function ReviewSession({
   activeCardIdRef.current = current?.id ?? null
   const typed = current && typedEntry.cardId === current.id ? typedEntry.value : ''
 
-  // Đọc từ của thẻ đang học (chiều Nghe; chậm = nút "Nghe chậm" / vừa gõ sai).
-  // Đèn nút loa tắt khi đọc xong hoặc bị ngắt (lượt đọc khác chen vào). Có giọng không
-  // báo xong -> hẹn giờ dự phòng để đèn không sáng mãi.
-  const sayWord = (slow = false) => {
-    if (!current) return
-    const token = ++sayTokenRef.current
-    const finish = () => {
-      if (sayTokenRef.current !== token || !mountedRef.current) return
-      if (sayTimerRef.current !== null) window.clearTimeout(sayTimerRef.current)
-      sayTimerRef.current = null
-      setSaying(null)
+  // Dừng vòng đọc lặp của chiều Nghe (lượt đang đọc dở vẫn đọc nốt).
+  const cancelRepeat = () => {
+    repeatLeftRef.current = 0
+    if (repeatTimerRef.current !== null) {
+      window.clearTimeout(repeatTimerRef.current)
+      repeatTimerRef.current = null
     }
-    if (sayTimerRef.current !== null) window.clearTimeout(sayTimerRef.current)
-    sayTimerRef.current = window.setTimeout(
-      finish,
-      (slow ? 2600 : 1600) + current.word.length * (slow ? 220 : 140),
-    )
-    setSaying(slow ? 'slow' : 'normal')
-    speak(current.word, slow ? SAY_RATE_SLOW : SAY_RATE, finish)
+  }
+
+  // Đọc từ của thẻ đang học (chiều Nghe; chậm = nút "Nghe chậm" / vừa gõ sai), `times` lượt
+  // liền nhau (Infinity = lặp đến khi gõ đúng — vòng lặp bị hủy khi gõ đúng, lật thẻ, đổi
+  // chiều, sang thẻ khác). Gọi lại khi đang lặp -> bỏ vòng cũ, bắt đầu vòng mới.
+  // Đèn nút loa tắt khi đọc xong hoặc bị ngắt (lượt đọc khác chen vào). Có giọng không
+  // báo xong -> hẹn giờ dự phòng để đèn không sáng mãi (và vòng lặp không bị kẹt).
+  const sayWord = (slow = false, times = 1) => {
+    if (!current) return
+    const word = current.word
+    const gap = times === Infinity ? REPEAT_GAP_UNTIL_MS : REPEAT_GAP_MS
+    cancelRepeat()
+    repeatLeftRef.current = times - 1
+
+    function queueNext(delay: number) {
+      repeatTimerRef.current = window.setTimeout(() => {
+        repeatTimerRef.current = null
+        if (repeatLeftRef.current <= 0 || !mountedRef.current) return
+        // Đang gõ dở hoặc app đang bị ẩn -> hoãn, không đọc chen
+        const idle = Date.now() - lastTypeAtRef.current
+        if (document.hidden || idle < REPEAT_TYPING_IDLE_MS) {
+          queueNext(document.hidden ? 1000 : REPEAT_TYPING_IDLE_MS - idle)
+          return
+        }
+        repeatLeftRef.current -= 1
+        sayOnce()
+      }, delay)
+    }
+
+    function sayOnce() {
+      const token = ++sayTokenRef.current
+      let ended = false
+      const finish = () => {
+        // onend và hẹn giờ dự phòng đều có thể gọi -> chỉ xử lý lần đầu
+        if (ended || sayTokenRef.current !== token || !mountedRef.current) return
+        ended = true
+        if (sayTimerRef.current !== null) window.clearTimeout(sayTimerRef.current)
+        sayTimerRef.current = null
+        setSaying(null)
+        if (repeatLeftRef.current > 0) queueNext(gap)
+      }
+      if (sayTimerRef.current !== null) window.clearTimeout(sayTimerRef.current)
+      sayTimerRef.current = window.setTimeout(
+        finish,
+        (slow ? 2600 : 1600) + word.length * (slow ? 220 : 140),
+      )
+      setSaying(slow ? 'slow' : 'normal')
+      speak(word, slow ? SAY_RATE_SLOW : SAY_RATE, finish)
+    }
+
+    sayOnce()
+  }
+
+  // Bấm nghe lại (loa, Nghe chậm, Ctrl+Space, Enter khi ô trống, gõ sai): kiểu "đến khi gõ
+  // đúng" tiếp tục lặp; đã lật thẻ / đã gõ đúng thì chỉ đọc 1 lượt.
+  const replayTimes = () =>
+    flipped || answerState === 'correct' ? 1 : listenTimes(listenRepeat, false)
+
+  // Đổi số lần đọc ngay trong phiên: 1 lần → nhiều lần → đến khi gõ đúng → 1 lần…
+  // Nhớ cho lần sau (dùng chung với Cài đặt) và đọc lại theo kiểu mới để nghe thử ngay.
+  const cycleListenRepeat = () => {
+    const next = nextListenRepeat(listenRepeat)
+    setListenRepeat(next)
+    saveListenRepeat(next)
+    if (next === 'once' || flipped || answerState === 'correct') cancelRepeat()
+    else sayWord(false, listenTimes(next, true))
+    answerRef.current?.focus()
   }
 
   // Các thẻ đã học qua trong bộ này (tích lũy vĩnh viễn — hiện "Đã học x/y" ở danh sách)
@@ -610,13 +688,29 @@ function ReviewSession({
   // - còn lại: tự phát âm đang bật và từ tiếng Anh đang hiện (Anh→Việt luôn hiện,
   //   Việt→Anh / Nghe→Anh chỉ hiện sau khi lật).
   // Hẹn sang lượt render kế tiếp để thẻ đã xuất hiện hoàn chỉnh rồi mới phát âm.
+  // Chiều Nghe, mặt trước: đọc theo cài đặt "Số lần đọc"; đã lật thì chỉ đọc 1 lượt.
   useEffect(() => {
     if (!current) return
     if (!(listen && !flipped) && !(autoSpeak && (!hideWord || flipped))) return
-    const timer = window.setTimeout(() => (listen ? sayWord() : speak(current.word)), 0)
+    const timer = window.setTimeout(
+      () =>
+        listen
+          ? sayWord(false, flipped ? 1 : listenTimes(listenRepeat, true))
+          : speak(current.word),
+      0,
+    )
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idx, flipped, direction, autoSpeak, current?.id])
+
+  // Chiều Nghe: ngừng đọc lặp khi đã gõ đúng, lật thẻ xem đáp án hoặc đổi sang chiều khác…
+  useEffect(() => {
+    if (!listen || flipped || answerState === 'correct') cancelRepeat()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listen, flipped, answerState])
+  // …và khi sang thẻ khác / rời phiên ôn
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => cancelRepeat, [current?.id])
 
   // Bật/tắt tự phát âm (nhớ lựa chọn); tắt thì ngừng đọc ngay,
   // bật lại thì đọc luôn từ đang thấy (nếu từ đang hiển thị)
@@ -643,6 +737,7 @@ function ReviewSession({
   const onTypeAnswer = (value: string, cardId: string, canAdvance = true) => {
     // Bỏ qua input event còn sót lại từ ô nhập của flashcard trước.
     if (!current || activeCardIdRef.current !== cardId || current.id !== cardId) return
+    lastTypeAtRef.current = Date.now()
     setTypedEntry({ cardId, value })
     // Người dùng vừa sửa câu trả lời: lần gợi ý kế tiếp bắt đầu từ lỗi mới.
     setHintLevel(0)
@@ -660,7 +755,7 @@ function ReviewSession({
     if (!current || isComposingRef.current) return
     // Chiều Nghe: Enter khi ô còn trống = nghe lại
     if (!typed.trim()) {
-      if (listen) sayWord()
+      if (listen) sayWord(false, replayTimes())
       return
     }
     if (norm(typed) === norm(current.word)) {
@@ -671,7 +766,7 @@ function ReviewSession({
       // Chấm sai thì tự mở ngay chữ đầu tiên tại vị trí sai/còn thiếu.
       setHintLevel(1)
       // Chiều Nghe: đọc chậm lại để nghe kỹ từng âm
-      if (listen) sayWord(true)
+      if (listen) sayWord(true, replayTimes())
     }
   }
 
@@ -784,6 +879,7 @@ function ReviewSession({
       window.clearTimeout(answerAdvanceTimerRef.current)
       answerAdvanceTimerRef.current = null
     }
+    cancelRepeat()
     stopSpeaking()
     setDeleteTarget(current)
   }
@@ -905,7 +1001,7 @@ function ReviewSession({
       // Chiều Nghe: Ctrl+Shift+Space = nghe chậm. Việt→Anh: chỉ khi đã lật (không lộ đáp án).
       if (e.code === 'Space' && e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault()
-        if (listen) sayWord(e.shiftKey)
+        if (listen) sayWord(e.shiftKey, replayTimes())
         else if (!hideWord || flipped) speak(current.word)
         return
       }
@@ -941,7 +1037,7 @@ function ReviewSession({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, flipped, deleteTarget, direction])
+  }, [current, flipped, deleteTarget, direction, listenRepeat, answerState])
 
   if (error && !queue) {
     return (
@@ -1057,6 +1153,17 @@ function ReviewSession({
           >
             <Icon name={DIRECTION_ICON[direction]} /> {DIRECTION_LABEL[direction]}
           </button>
+          {/* Chiều Nghe: số lần đọc (1 lần / nhiều lần / đến khi gõ đúng) — bấm để đổi */}
+          {listen && (
+            <button
+              className="rev-toggle is-active"
+              onClick={cycleListenRepeat}
+              disabled={ratingCard}
+              title={`${LISTEN_REPEAT_TITLE[listenRepeat]} — bấm để chuyển sang “${LISTEN_REPEAT_LABEL[nextListenRepeat(listenRepeat)]}”`}
+            >
+              <Icon name="refresh" /> {LISTEN_REPEAT_LABEL[listenRepeat]}
+            </button>
+          )}
           <button
             className={typingOn ? 'rev-toggle is-active' : 'rev-toggle'}
             onClick={toggleTyping}
@@ -1104,7 +1211,7 @@ function ReviewSession({
                   className={saying === 'normal' ? 'rev-listen-play is-say' : 'rev-listen-play'}
                   onClick={(e) => {
                     e.stopPropagation()
-                    sayWord()
+                    sayWord(false, replayTimes())
                   }}
                   title="Nghe lại (Ctrl+Space)"
                   aria-label="Nghe lại từ"
@@ -1122,7 +1229,7 @@ function ReviewSession({
                     className={saying === 'slow' ? 'rev-listen-slow is-say' : 'rev-listen-slow'}
                     onClick={(e) => {
                       e.stopPropagation()
-                      sayWord(true)
+                      sayWord(true, replayTimes())
                     }}
                     title="Nghe chậm (Ctrl+Shift+Space)"
                   >

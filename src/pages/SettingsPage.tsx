@@ -18,9 +18,15 @@ import {
 } from '../services/tts'
 import {
   DIRECTION_LABEL,
+  LISTEN_MULTI_TIMES,
+  LISTEN_REPEAT_LABEL,
+  LISTEN_REPEATS,
   REVIEW_DIRECTIONS,
   loadDirection,
+  loadListenRepeat,
   saveDirection,
+  saveListenRepeat,
+  type ListenRepeat,
   type ReviewDirection,
 } from '../services/reviewPrefs'
 import { listFolders, type Folder } from '../services/cloud/sentenceCloud'
@@ -91,6 +97,12 @@ export default function SettingsPage() {
   const chooseDirection = (d: ReviewDirection) => {
     setDirection(d)
     saveDirection(d)
+  }
+  // Số lần đọc ở chiều Nghe → Anh — dùng chung khóa với nút trong phiên ôn
+  const [listenRepeat, setListenRepeat] = useState<ListenRepeat>(loadListenRepeat)
+  const chooseListenRepeat = (r: ListenRepeat) => {
+    setListenRepeat(r)
+    saveListenRepeat(r)
   }
   const toggleAutoSpeak = () => {
     const next = !autoSpeak
@@ -875,6 +887,34 @@ export default function SettingsPage() {
             </select>
           </span>
         </div>
+
+        {ttsSupported && (
+          <div className="set-row">
+            <span className="set-ico">
+              <Icon name="refresh" />
+            </span>
+            <span className="set-main">
+              <span className="set-title">Số lần đọc ở chiều Nghe → Anh</span>
+              <span className="set-desc">
+                Khi thẻ hiện: đọc 1 lần, đọc {LISTEN_MULTI_TIMES} lần liền, hoặc đọc lặp lại đến khi
+                bạn gõ đúng · Đổi nhanh bằng nút ngay trong phiên ôn
+              </span>
+            </span>
+            <span className="set-side">
+              <select
+                className="set-select"
+                value={listenRepeat}
+                onChange={(e) => chooseListenRepeat(e.target.value as ListenRepeat)}
+              >
+                {LISTEN_REPEATS.map((r) => (
+                  <option key={r} value={r}>
+                    {LISTEN_REPEAT_LABEL[r]}
+                  </option>
+                ))}
+              </select>
+            </span>
+          </div>
+        )}
 
         <div className="set-row">
           <span className="set-ico">
