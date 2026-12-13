@@ -1083,13 +1083,16 @@ export default function RainStage({ launch, onEnd }: Props) {
   if (!target && playing) for (const it of s.items) if (!low || it.y > low.y) low = it
   const mult = comboMult(s.combo)
   const wpl = cfg.wordsPerLevel
+  // Tắt tăng tốc (wpl = 0): không có cấp -> không có thanh tiến độ, chỉ đếm số từ đã gõ
+  const flat = !cfg.finite && wpl <= 0
   // Lượt ôn từ bị lỡ không lên cấp -> thanh tiến độ là phần danh sách đã ôn xong
   const total = Math.max(1, launch.pool.length)
   const reviewed = Math.max(0, total - s.queue.length - s.items.length)
-  const inLevel = s.cleared % wpl
-  const segsOn = cfg.finite ? Math.round((reviewed / total) * SEGS) : Math.round((inLevel / wpl) * SEGS)
-  const levelName = cfg.finite ? 'Ôn từ bị lỡ' : `Cấp ${s.level}`
-  const levelMeta = cfg.finite ? `${reviewed}/${total}` : `${inLevel}/${wpl}`
+  const inLevel = flat ? 0 : s.cleared % wpl
+  const segsOn = cfg.finite ? Math.round((reviewed / total) * SEGS) : flat ? 0 : Math.round((inLevel / wpl) * SEGS)
+  const levelName = cfg.finite ? 'Ôn từ bị lỡ' : flat ? 'Tốc độ đều' : `Cấp ${s.level}`
+  const levelMeta = cfg.finite ? `${reviewed}/${total}` : flat ? `${s.cleared} từ` : `${inLevel}/${wpl}`
+  const levelTitle = cfg.finite ? 'Tiến độ ôn' : flat ? 'Không tăng tốc — từ rơi đều suốt lượt' : `Lên cấp sau mỗi ${wpl} từ — từ rơi nhanh dần`
   // WPM trực tiếp (chuẩn: 5 ký tự = 1 từ); 5 giây đầu chưa đủ mẫu nên để trống
   const liveWpm = s.clockMs >= 5000 ? Math.round(s.typedChars / 5 / (s.clockMs / 60000)) : null
   const keysTotal = s.okKeys + s.badKeys
@@ -1264,13 +1267,15 @@ export default function RainStage({ launch, onEnd }: Props) {
           <b>{launch.sourceLabel}</b>
           <span className="rb-badge">{listenMode ? 'Nghe' : meaningMode ? 'Nhìn nghĩa' : 'Nhìn chữ'}</span>
         </div>
-        <div className="level" title={cfg.finite ? 'Tiến độ ôn' : `Lên cấp sau mỗi ${wpl} từ — từ rơi nhanh dần`}>
+        <div className="level" title={levelTitle}>
           <span className="level-name">{levelName}</span>
-          <span className="segs" ref={segsRef} aria-hidden="true">
-            {Array.from({ length: SEGS }, (_, i) => (
-              <i key={i} className={i < segsOn ? 'on' : undefined} />
-            ))}
-          </span>
+          {!flat && (
+            <span className="segs" ref={segsRef} aria-hidden="true">
+              {Array.from({ length: SEGS }, (_, i) => (
+                <i key={i} className={i < segsOn ? 'on' : undefined} />
+              ))}
+            </span>
+          )}
           <span className="level-meta">{levelMeta}</span>
         </div>
         <div className="lives" role="img" aria-label={`Còn ${s.lives} trên ${cfg.lives} mạng`}>
@@ -1322,7 +1327,7 @@ export default function RainStage({ launch, onEnd }: Props) {
       {/* Màn hẹp: chỉ số gọn thay cho HUD hai bên */}
       <div className="mstats" aria-hidden="true">
         <span className="ms-lvl">
-          <b>{cfg.finite ? `Ôn ${reviewed}/${total}` : `Cấp ${s.level}`}</b>
+          <b>{cfg.finite ? `Ôn ${reviewed}/${total}` : flat ? 'Tốc độ đều' : `Cấp ${s.level}`}</b>
         </span>
         <span>
           <b>{fmtScore(s.score)}</b>điểm

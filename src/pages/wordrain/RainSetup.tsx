@@ -8,7 +8,7 @@ import type { DeckStat, TypingSession } from '../../services/cloud/CloudApiClien
 import { ttsSupported } from '../../services/tts'
 import { hintMask } from '../../services/wordRainContent'
 import type { PageKey } from '../pages'
-import { fmtScore, LIVES_OPTIONS, SPEEDS, speedOf, type RainSetupState } from './store'
+import { fmtScore, LIVES_OPTIONS, RAMP_DEFAULT, RAMP_MAX, RAMP_MIN, rampLabel, rampWords, SPEEDS, speedOf, type RainSetupState } from './store'
 
 interface Props {
   setup: RainSetupState
@@ -30,10 +30,64 @@ const MODE_TITLE: Record<string, string> = { word: 'Nhìn chữ gõ chữ', mean
 /** Nhiều bộ hơn số này thì hiện ô lọc theo tên */
 const FILTER_FROM = 8
 
-// "Nhìn chữ · Nhanh · 3 mạng" cho một lượt đã lưu (lượt cũ chưa ghi tốc độ / số mạng = Vừa, 5 mạng)
+// "Nhìn chữ · Nhanh · 3 mạng" cho một lượt đã lưu (lượt cũ chưa ghi tốc độ / số mạng / tăng tốc =
+// Vừa, 5 mạng, tăng tốc mỗi 10 từ). Tăng tốc chỉ ghi thêm khi khác mặc định để dòng không quá dài.
 function sessionMeta(r: TypingSession): string {
-  const d = (r.data ?? {}) as { speed?: string; lives?: number }
-  return `${MODE_LABEL[r.mode] ?? r.mode} · ${speedOf(d.speed).label} · ${d.lives ?? 5} mạng`
+  const d = (r.data ?? {}) as { speed?: string; lives?: number; ramp?: number }
+  const ramp = d.ramp ?? RAMP_DEFAULT
+  return `${MODE_LABEL[r.mode] ?? r.mode} · ${speedOf(d.speed).label} · ${d.lives ?? 5} mạng${ramp === RAMP_DEFAULT ? '' : ` · ${rampLabel(ramp)}`}`
+}
+
+/**
+ * Câu "Sau mỗi [n] từ…" với ô nhập số từ mỗi cấp (gõ từ bàn phím). Số hợp lệ được nhận ngay khi gõ;
+ * ô trống / ngoài khoảng chỉ báo lỗi, rời ô (hoặc Enter) thì đưa về số gần nhất trong khoảng / số đang dùng.
+ */
+function RampLine({ value, onCommit }: { value: number; onCommit: (n: number) => void }) {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => setDraft(String(value)), [value])
+  const n = /^\d+$/.test(draft.trim()) ? Number(draft.trim()) : NaN
+  const valid = Number.isInteger(n) && n >= RAMP_MIN && n <= RAMP_MAX
+  const settle = () => {
+    const next = Number.isNaN(n) ? value : Math.min(RAMP_MAX, Math.max(RAMP_MIN, n))
+    setDraft(String(next))
+    if (next !== value) onCommit(next)
+  }
+  return (
+    <span className="wr-ramp-txt">
+      Sau mỗi{' '}
+      <input
+        className={`wr-num${valid ? '' : ' is-bad'}`}
+        type="number"
+        inputMode="numeric"
+        min={RAMP_MIN}
+        max={RAMP_MAX}
+        step={1}
+        value={draft}
+        aria-label="Số từ gõ đúng để tăng tốc một lần"
+        aria-invalid={!valid}
+        aria-describedby={valid ? undefined : 'wr-ramp-err'}
+        onChange={(e) => {
+          const raw = e.target.value
+          setDraft(raw)
+          const v = /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN
+          if (Number.isInteger(v) && v >= RAMP_MIN && v <= RAMP_MAX && v !== value) onCommit(v)
+        }}
+        onBlur={settle}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return
+          // Enter trong ô = chốt số (rời ô -> onBlur chốt), chưa bắt đầu chơi; Enter lần nữa mới bắt đầu
+          e.preventDefault()
+          e.currentTarget.blur()
+        }}
+      />{' '}
+      từ gõ đúng, từ rơi nhanh hơn và dày hơn.
+      {!valid && (
+        <span className="wr-ramp-err" id="wr-ramp-err" role="alert">
+          Nhập số từ {RAMP_MIN} đến {RAMP_MAX} — rời ô sẽ tự chỉnh về số gần nhất.
+        </span>
+      )}
+    </span>
+  )
 }
 
 function shortDate(iso: string): string {
@@ -277,8 +331,30 @@ export default function RainSetup(p: Props) {
                 ))}
               </div>
             </div>
+            <div className="wr-diff-col wr-ramp">
+              <span className="wr-seg-label" id="wr-ramp-label">
+                Tăng tốc dần
+              </span>
+              <div className="wr-ramp-row">
+                <label className="wr-switch">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={setup.ramp}
+                    aria-labelledby="wr-ramp-label"
+                    onChange={(e) => set({ ramp: e.target.checked })}
+                  />
+                  <span className="track" aria-hidden="true" />
+                </label>
+                {setup.ramp ? (
+                  <RampLine value={setup.rampEvery} onCommit={(n) => set({ rampEvery: n })} />
+                ) : (
+                  <span className="wr-ramp-txt is-off">Tắt — từ rơi đều một tốc độ suốt lượt.</span>
+                )}
+              </div>
+            </div>
           </div>
-          <p className="wr-note">Mỗi mức tốc độ và số mạng có kỷ lục riêng. Từ vẫn rơi nhanh dần sau mỗi 10 từ.</p>
+          <p className="wr-note">Mỗi tổ hợp tốc độ, số mạng và cách tăng tốc có kỷ lục riêng.</p>
         </section>
 
         {p.recent && p.recent.length > 0 && (
@@ -306,7 +382,7 @@ export default function RainSetup(p: Props) {
         <div className="wr-launch-sum">
           <b>{current?.name ?? 'Chưa chọn bộ từ'}</b>
           <span>
-            {MODE_TITLE[setup.mode]} · {speedOf(setup.speed).label} · {setup.lives} mạng
+            {MODE_TITLE[setup.mode]} · {speedOf(setup.speed).label} · {setup.lives} mạng · {rampLabel(rampWords(setup))}
           </span>
         </div>
         <div className="wr-best">

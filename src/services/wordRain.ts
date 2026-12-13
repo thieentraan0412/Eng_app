@@ -67,6 +67,7 @@ export interface RainConfig {
   mode: RainMode
   narrow: boolean
   lives: number
+  /** Lên cấp (từ rơi nhanh hơn, ra dày hơn) sau mỗi chừng này từ gõ đúng; 0 = không tăng tốc */
   wordsPerLevel: number
   /** Hệ số tốc độ người chơi chọn: 1 = vừa; > 1 rơi nhanh hơn và dày hơn; < 1 chậm hơn */
   speed?: number
@@ -423,8 +424,9 @@ export function typeChar(s: RainState, c: string, cfg: RainConfig): { kind: 'ski
     const text = textOfKey(hit.entry, next)
     s.lastHit = next === hit.entry.key ? hit.entry : { ...hit.entry, key: next, text }
     events.push({ t: 'hit', item: hit, points, text })
-    // Lượt ôn từ bị lỡ (finite) giữ nguyên nhịp — không lên cấp, không rơi nhanh dần
-    if (!cfg.finite && s.cleared % cfg.wordsPerLevel === 0) {
+    // Lượt ôn từ bị lỡ (finite) và lượt tắt tăng tốc (wordsPerLevel = 0) giữ nguyên nhịp —
+    // không lên cấp, không rơi nhanh dần
+    if (!cfg.finite && cfg.wordsPerLevel > 0 && s.cleared % cfg.wordsPerLevel === 0) {
       s.level++
       events.push({ t: 'level', level: s.level })
     }

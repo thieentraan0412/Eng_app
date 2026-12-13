@@ -272,6 +272,106 @@ body.wr-focus .app-root .content {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* tăng tốc dần: công tắc + câu có ô nhập số từ mỗi cấp, chiếm trọn hàng dưới tốc độ / số mạng */
+.wr-ramp {
+  grid-column: 1 / -1;
+}
+.wr-ramp-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+/* dòng cao 32px để ô số (28px) nằm gọn trong dòng, câu xuống dòng trên điện thoại không đè lên ô */
+.wr-ramp-txt {
+  min-width: 0;
+  font-size: 0.9rem;
+  line-height: 32px;
+  color: var(--text-soft);
+}
+.wr-ramp-row .wr-switch {
+  /* căn giữa công tắc (cao 22px) với dòng chữ đầu */
+  margin-top: 5px;
+}
+.wr-ramp-txt.is-off {
+  color: var(--muted);
+}
+.wr-num {
+  box-sizing: border-box;
+  width: 4.2em;
+  height: 28px;
+  margin: 0 2px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  vertical-align: middle;
+}
+.wr-num:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: var(--ring);
+}
+.wr-num.is-bad {
+  border-color: var(--danger);
+}
+.wr-ramp-err {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--danger);
+}
+.wr-switch {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 22px;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.wr-switch input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.wr-switch .track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  border: 1px solid var(--border-strong);
+  transition: background 0.18s, border-color 0.18s;
+  pointer-events: none;
+}
+.wr-switch .track::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.18s;
+}
+.wr-switch input:checked + .track {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.wr-switch input:checked + .track::after {
+  transform: translateX(16px);
+}
+.wr-switch input:focus-visible + .track {
+  box-shadow: var(--ring);
+}
 .wr-opt {
   display: inline-flex;
   align-items: center;

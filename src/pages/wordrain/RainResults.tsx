@@ -3,7 +3,7 @@
 import Icon from '../../components/Icon'
 import type { RainSummary } from '../../services/wordRain'
 import { speak, ttsSupported } from '../../services/tts'
-import { fmtDuration, fmtScore, speedOf, type RainLaunch } from './store'
+import { fmtDuration, fmtScore, rampLabel, speedOf, type RainLaunch } from './store'
 
 interface Props {
   summary: RainSummary
@@ -65,6 +65,8 @@ export default function RainResults({ summary: r, launch, isRecord, cloudNote, o
       <section className="wr-card wr-score-card">
         <div className="wr-ended">
           {ENDED[r.ended]} · {launch.sourceLabel} · {speedOf(launch.speed).label} · {launch.cfg.lives} mạng
+          {/* Lượt ôn từ bị lỡ luôn giữ nguyên nhịp nên không ghi cách tăng tốc */}
+          {!launch.cfg.finite && ` · ${rampLabel(launch.cfg.wordsPerLevel)}`}
         </div>
         <div className="wr-score">{fmtScore(r.score)}</div>
         <div className="wr-score-label">điểm</div>

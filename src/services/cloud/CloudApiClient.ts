@@ -893,10 +893,19 @@ export const CloudApi = {
     return data as TypingSession[]
   },
 
-  // Kỷ lục của một (game, kiểu chơi, nguồn từ, tốc độ, số mạng). Tốc độ và số mạng nằm
-  // trong cột data (jsonb). PostgREST tắt hàm gộp nên lấy dòng điểm cao nhất.
-  async bestTypingScore(game: string, mode: string, sourceKey: string, speed: string, lives: number): Promise<number | null> {
-    const { data, error } = await supabase
+  // Kỷ lục của một (game, kiểu chơi, nguồn từ, tốc độ, số mạng, tăng tốc). Tốc độ, số mạng và
+  // tăng tốc (data.ramp: số từ mỗi cấp, 0 = tắt) nằm trong cột data (jsonb). Lượt cũ chưa ghi
+  // ramp là lượt tăng tốc mặc định (rampDefault). PostgREST tắt hàm gộp nên lấy dòng điểm cao nhất.
+  async bestTypingScore(
+    game: string,
+    mode: string,
+    sourceKey: string,
+    speed: string,
+    lives: number,
+    ramp: number,
+    rampDefault: number,
+  ): Promise<number | null> {
+    let q = supabase
       .from('typing_sessions')
       .select('score')
       .eq('game', game)
@@ -904,6 +913,8 @@ export const CloudApi = {
       .eq('source_key', sourceKey)
       .eq('data->>speed', speed)
       .eq('data->>lives', String(lives))
+    q = ramp === rampDefault ? q.or(`data->>ramp.is.null,data->>ramp.eq.${ramp}`) : q.eq('data->>ramp', String(ramp))
+    const { data, error } = await q
       .is('deleted_at', null)
       .order('score', { ascending: false })
       .limit(1)

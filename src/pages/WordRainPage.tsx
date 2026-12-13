@@ -25,13 +25,14 @@ import {
   saveSetup,
   saveSpeak,
   speedOf,
+  RAMP_DEFAULT,
+  rampWords,
   type RainLaunch,
   type RainSetupState,
 } from './wordrain/store'
 import '../styles/wordrain.css'
 
 const NEED_SQL = 'Chưa lưu lên cloud — chạy supabase/typing_sessions.sql trong Supabase → SQL Editor để lưu lịch sử và kỷ lục trên mọi thiết bị.'
-const WORDS_PER_LEVEL = 10
 
 type Step = 'setup' | 'play' | 'result'
 
@@ -83,8 +84,8 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
         setBests((prev) => {
           const next = { ...prev }
           for (const x of r) {
-            const d = (x.data ?? {}) as { speed?: string; lives?: number }
-            const k = bestKey(asRainMode(x.mode), x.source_key, d.speed ?? 'normal', d.lives ?? 5)
+            const d = (x.data ?? {}) as { speed?: string; lives?: number; ramp?: number }
+            const k = bestKey(asRainMode(x.mode), x.source_key, d.speed ?? 'normal', d.lives ?? 5, d.ramp ?? RAMP_DEFAULT)
             next[k] = Math.max(next[k] ?? 0, x.score)
           }
           return next
@@ -106,24 +107,29 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
 
   useEffect(() => saveSetup(setup), [setup])
 
-  // Kỷ lục cloud của đúng lựa chọn đang xem (máy mới / lượt cũ ngoài 6 lượt gần nhất vẫn thấy kỷ lục)
+  // Kỷ lục cloud của đúng lựa chọn đang xem (máy mới / lượt cũ ngoài 6 lượt gần nhất vẫn thấy kỷ lục).
+  // Ô số từ mỗi cấp đổi theo từng phím gõ -> chờ gõ xong một nhịp rồi mới hỏi cloud.
+  const ramp = rampWords(setup)
   useEffect(() => {
     if (cloudMissing || !setup.deckId) return
     let alive = true
-    const k = bestKey(setup.mode, sourceKeyOf(setup), setup.speed, setup.lives)
-    CloudApi.bestTypingScore('rain', setup.mode, sourceKeyOf(setup), setup.speed, setup.lives)
-      .then((v) => {
-        if (alive && v) setBests((prev) => ((prev[k] ?? 0) >= v ? prev : { ...prev, [k]: v }))
-      })
-      .catch(() => {
-        /* chưa có bảng / mạng lỗi -> giữ kỷ lục trên máy */
-      })
+    const k = bestKey(setup.mode, sourceKeyOf(setup), setup.speed, setup.lives, ramp)
+    const t = window.setTimeout(() => {
+      CloudApi.bestTypingScore('rain', setup.mode, sourceKeyOf(setup), setup.speed, setup.lives, ramp, RAMP_DEFAULT)
+        .then((v) => {
+          if (alive && v) setBests((prev) => ((prev[k] ?? 0) >= v ? prev : { ...prev, [k]: v }))
+        })
+        .catch(() => {
+          /* chưa có bảng / mạng lỗi -> giữ kỷ lục trên máy */
+        })
+    }, 300)
     return () => {
       alive = false
+      window.clearTimeout(t)
     }
-  }, [setup.deckId, setup.mode, setup.speed, setup.lives, cloudMissing])
+  }, [setup.deckId, setup.mode, setup.speed, setup.lives, ramp, cloudMissing])
 
-  const best = bests[bestKey(setup.mode, sourceKeyOf(setup), setup.speed, setup.lives)] ?? 0
+  const best = bests[bestKey(setup.mode, sourceKeyOf(setup), setup.speed, setup.lives, ramp)] ?? 0
   const sourceLabel = decks?.find((d) => d.deck_id === setup.deckId)?.name ?? 'Bộ từ vựng'
 
   const play = (next: RainLaunch) => {
@@ -156,16 +162,17 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
       }
       const sourceKey = sourceKeyOf(setup)
       const { speed, lives } = setup
-      let prevBest = bests[bestKey(mode, sourceKey, speed, lives)] ?? 0
+      let prevBest = bests[bestKey(mode, sourceKey, speed, lives, ramp)] ?? 0
       if (!cloudMissing) {
         try {
-          prevBest = Math.max(prevBest, (await CloudApi.bestTypingScore('rain', mode, sourceKey, speed, lives)) ?? 0)
+          prevBest = Math.max(prevBest, (await CloudApi.bestTypingScore('rain', mode, sourceKey, speed, lives, ramp, RAMP_DEFAULT)) ?? 0)
         } catch {
           /* chưa có bảng / mạng lỗi -> dùng kỷ lục trên máy */
         }
       }
       // rise: mỗi mạng mất, mặt nước dâng thêm một phần đường rơi (tổng cộng 17% khi hết mạng)
-      const cfg: RainConfig = { mode, narrow, lives, wordsPerLevel: WORDS_PER_LEVEL, speed: speedOf(speed).mult, rise: lives > 1 ? 0.17 / lives : 0 }
+      // wordsPerLevel: lên cấp sau mỗi chừng này từ; 0 = tắt tăng tốc
+      const cfg: RainConfig = { mode, narrow, lives, wordsPerLevel: ramp, speed: speedOf(speed).mult, rise: lives > 1 ? 0.17 / lives : 0 }
       // Nghĩa dưới thẻ: kiểu Nghe có tuỳ chọn riêng (mặc định tắt), kiểu Nhìn chữ dùng showMeaning
       const showMeaning = mode === 'listen' ? setup.listenMeaning : setup.showMeaning
       play({ pool, cfg, kind: 'deck', sourceKey, sourceLabel, speed, prevBest, speak: speakOn, firstLetter: setup.firstLetter, showMeaning })
@@ -184,7 +191,7 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
     setIsRecord(record)
     // Lượt "Ôn các từ bị lỡ" không tính kỷ lục chung
     if (launch.kind !== 'missed') {
-      const k = bestKey(launch.cfg.mode, launch.sourceKey, launch.speed, launch.cfg.lives)
+      const k = bestKey(launch.cfg.mode, launch.sourceKey, launch.speed, launch.cfg.lives, launch.cfg.wordsPerLevel)
       saveBest(k, sum.score)
       // Gộp vào bảng đang có — nạp lại từ máy (loadBests) sẽ làm mất kỷ lục cloud đã gộp
       setBests((prev) => ({ ...prev, [k]: Math.max(prev[k] ?? 0, sum.score) }))
@@ -216,6 +223,7 @@ export default function WordRainPage({ onNavigate }: { onNavigate?: (p: PageKey)
         ended: sum.ended,
         speed: launch.speed,
         lives: launch.cfg.lives,
+        ramp: launch.cfg.wordsPerLevel,
         missed: sum.missed.slice(0, 50).map((m) => ({ text: m.text, ...(m.meaning ? { meaning: m.meaning } : {}) })),
       },
     })

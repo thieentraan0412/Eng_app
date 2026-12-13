@@ -16,6 +16,23 @@ export const LIVES_OPTIONS = [1, 3, 5, 10] as const
 
 export const speedOf = (id: string | undefined) => SPEEDS.find((s) => s.id === id) ?? SPEEDS[1]
 
+// ---------- Tăng tốc dần: lên cấp (từ rơi nhanh hơn, ra dày hơn) sau mỗi N từ gõ đúng ----------
+export const RAMP_DEFAULT = 10
+export const RAMP_MIN = 1
+export const RAMP_MAX = 100
+
+/** Số từ mỗi cấp hợp lệ (số nguyên RAMP_MIN–RAMP_MAX); không phải số = mặc định. */
+export function clampRamp(n: unknown): number {
+  const v = typeof n === 'number' ? Math.round(n) : NaN
+  return Number.isFinite(v) ? Math.min(RAMP_MAX, Math.max(RAMP_MIN, v)) : RAMP_DEFAULT
+}
+
+/** Số từ mỗi cấp đưa vào engine (RainConfig.wordsPerLevel): 0 = tắt tăng tốc. */
+export const rampWords = (s: Pick<RainSetupState, 'ramp' | 'rampEvery'>) => (s.ramp ? s.rampEvery : 0)
+
+/** "tăng tốc mỗi 10 từ" / "không tăng tốc" (words = RainConfig.wordsPerLevel) */
+export const rampLabel = (words: number) => (words > 0 ? `tăng tốc mỗi ${words} từ` : 'không tăng tốc')
+
 /** Nguồn từ duy nhất là bộ thẻ Từ vựng (lượt "Ôn các từ bị lỡ" ghi là 'missed'). */
 export interface RainSetupState {
   deckId: string
@@ -28,6 +45,10 @@ export interface RainSetupState {
   listenMeaning: boolean
   speed: RainSpeed
   lives: number
+  /** Tăng tốc dần (bật / tắt) — tắt thì từ rơi đều một tốc độ suốt lượt */
+  ramp: boolean
+  /** Số từ gõ đúng để lên một cấp khi bật tăng tốc (RAMP_MIN–RAMP_MAX) */
+  rampEvery: number
 }
 
 /** Mọi thứ cần để bắt đầu một lượt chơi. */
@@ -58,6 +79,8 @@ export const DEFAULT_SETUP: RainSetupState = {
   listenMeaning: false,
   speed: 'normal',
   lives: 5,
+  ramp: true,
+  rampEvery: RAMP_DEFAULT,
 }
 
 export function loadSetup(): RainSetupState {
@@ -74,6 +97,8 @@ export function loadSetup(): RainSetupState {
         listenMeaning: s.listenMeaning === true,
         speed: speedOf(s.speed).id,
         lives: LIVES_OPTIONS.find((n) => n === s.lives) ?? DEFAULT_SETUP.lives,
+        ramp: s.ramp !== false,
+        rampEvery: clampRamp(s.rampEvery),
       }
     }
   } catch {
@@ -107,11 +132,13 @@ export function saveSpeak(on: boolean): void {
 }
 
 /**
- * Khoá kỷ lục: kiểu chơi + nguồn từ + tốc độ + số mạng — kỷ lục ở mức dễ không đè mức khó.
- * Mức mặc định (Vừa, 5 mạng) giữ khoá cũ "word:deck:<id>" để kỷ lục có từ trước vẫn còn.
+ * Khoá kỷ lục: kiểu chơi + nguồn từ + tốc độ + số mạng + tăng tốc — kỷ lục ở mức dễ không đè mức khó.
+ * Mức mặc định (Vừa, 5 mạng, tăng tốc mỗi 10 từ) giữ khoá cũ "word:deck:<id>" để kỷ lục có từ trước
+ * vẫn còn; tăng tốc mặc định không thêm gì vào khoá. ramp = số từ mỗi cấp, 0 = không tăng tốc.
  */
-export function bestKey(mode: RainMode, sourceKey: string, speed: string = 'normal', lives = 5): string {
+export function bestKey(mode: RainMode, sourceKey: string, speed: string = 'normal', lives = 5, ramp = RAMP_DEFAULT): string {
   const base = `${mode}:${sourceKey}`
+  if (ramp !== RAMP_DEFAULT) return `${base}:${speed}:${lives}:r${ramp}`
   return speed === 'normal' && lives === 5 ? base : `${base}:${speed}:${lives}`
 }
 
