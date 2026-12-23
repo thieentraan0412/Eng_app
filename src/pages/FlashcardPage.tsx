@@ -341,9 +341,21 @@ interface ReviewSaved {
   p: boolean // true = chế độ "học lại cả bộ"
   t?: number // thời điểm lưu (ms)
   s?: string[] // id các thẻ ĐÃ HỌC QUA (giữ vĩnh viễn, không xóa khi xong phiên)
+  r?: boolean // true = thứ tự phiên đã xáo ngẫu nhiên (phiên lưu từ bản cũ thì chưa)
 }
 
 const rvKey = (deckId: string) => `rv_progress_${deckId}`
+
+// Xáo thứ tự thẻ (Fisher–Yates) — trả về mảng mới. Mỗi phiên ôn hiện đủ mọi thẻ,
+// mỗi thẻ đúng 1 lần, theo thứ tự ngẫu nhiên chứ không theo thứ tự có sẵn trong bộ.
+function shuffled<T>(list: T[]): T[] {
+  const a = [...list]
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
 
 function rvLocal(deckId: string): ReviewSaved | null {
   try {
@@ -538,13 +550,19 @@ function ReviewSession({
             if (!alive) return
             setPractice(!!saved.p)
             setDone(saved.d ?? 0)
-            setQueue(restored)
+            // Phiên lưu từ bản cũ (theo thứ tự trong bộ): xáo một lần phần chưa ôn,
+            // giữ nguyên các thẻ đã qua và thẻ đang học
+            setQueue(
+              saved.r
+                ? restored
+                : [...restored.slice(0, pos + 1), ...shuffled(restored.slice(pos + 1))],
+            )
             setIdx(pos)
             return
           }
         }
         const due = await CloudApi.getDueCards(deck.id)
-        if (alive) setQueue(due)
+        if (alive) setQueue(shuffled(due))
       } catch (e) {
         if (alive) setError((e as Error).message)
       }
@@ -655,8 +673,9 @@ function ReviewSession({
           p: practice,
           t: Date.now(),
           s: [...seen.current],
+          r: true,
         }
-      : { q: [], cur: null, i: 0, d: done, p: practice, t: Date.now(), s: [...seen.current] }
+      : { q: [], cur: null, i: 0, d: done, p: practice, t: Date.now(), s: [...seen.current], r: true }
     try {
       localStorage.setItem(rvKey(deck.id), JSON.stringify(data))
     } catch {
@@ -985,7 +1004,7 @@ function ReviewSession({
     setDone(0)
     setQueue(null)
     try {
-      setQueue(await CloudApi.listCards(deck.id))
+      setQueue(shuffled(await CloudApi.listCards(deck.id)))
     } catch (e) {
       setError((e as Error).message)
     }
