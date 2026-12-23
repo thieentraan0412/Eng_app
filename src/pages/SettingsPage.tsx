@@ -815,7 +815,7 @@ export default function SettingsPage() {
             <span className="set-title">Dịch nhanh khi bôi chữ</span>
             <span className="set-desc">
               {deskScope === 'system'
-                ? 'Bôi/tô chữ ở BẤT KỲ app nào trên máy (trình duyệt, Word, PDF…) để dịch'
+                ? 'Bôi chữ ở bất kỳ app nào (trình duyệt, Word, PDF…) → hiện biểu tượng, rê chuột vào để xem bản dịch'
                 : 'Chỉ dịch khi bôi/tô chữ bên trong app & web EngMaster'}
             </span>
             {isDesktop && (

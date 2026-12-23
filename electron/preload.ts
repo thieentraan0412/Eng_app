@@ -13,6 +13,14 @@ interface SaveEntry {
   deckId?: string // bộ từ người dùng chọn để lưu vào
 }
 
+// Trạng thái popup dịch khi bôi chữ — giữ khớp DesktopTranslateState ở src/vite-env.d.ts
+interface DesktopTranslateState {
+  text: string
+  mode: 'hidden' | 'icon' | 'card'
+  pinned: boolean
+  maxHeight: number
+}
+
 // "Nhắc chép câu": preload chỉ chuyển tiếp — kiểu đầy đủ ở src/vite-env.d.ts
 type SentenceReminderContent = Record<string, unknown>
 type SentenceReminderProgress = Record<string, unknown>
@@ -109,7 +117,6 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('desktop-translate:state', h)
   },
 
-  // (Cửa sổ popup) Nhận đoạn chữ cần dịch từ main
   // ----- Dịch nhanh bằng bàn phím -----
   setQuickTranslateHotkey: (accel: string): Promise<boolean> =>
     ipcRenderer.invoke('quick-translate:hotkey:set', accel),
@@ -126,21 +133,55 @@ contextBridge.exposeInMainWorld('api', {
   // (Cửa sổ dịch) Lấy chữ bôi đen còn chờ, dùng cho lần mở đầu tiên
   getQuickTranslateSeed: (): Promise<string> => ipcRenderer.invoke('quick-translate:seed'),
 
-  onDesktopTranslateText: (cb: (text: string) => void): (() => void) => {
-    const h = (_e: IpcRendererEvent, text: string) => cb(text)
+  // (Cửa sổ popup) Nhận trạng thái mới từ main: chữ cần dịch + đang ở biểu tượng hay thẻ
+  onDesktopTranslateText: (cb: (state: DesktopTranslateState) => void): (() => void) => {
+    const h = (_e: IpcRendererEvent, state: DesktopTranslateState) => cb(state)
     ipcRenderer.on('desktop-translate:text', h)
     return () => ipcRenderer.removeListener('desktop-translate:text', h)
   },
-  // (Cửa sổ popup) Hỏi đoạn chữ hiện tại ngay khi vừa mount
-  requestDesktopText: (): Promise<string> => ipcRenderer.invoke('desktop-translate:get'),
-  // (Cửa sổ popup) Con trỏ vào/ra thẻ -> bật/tắt nhận chuột (vùng trong suốt xuyên qua)
+  // (Cửa sổ popup) Hỏi trạng thái hiện tại ngay khi vừa mount
+  requestDesktopText: (): Promise<DesktopTranslateState> =>
+    ipcRenderer.invoke('desktop-translate:get'),
+  // (Cửa sổ popup) Con trỏ vào/ra biểu tượng/thẻ -> bật/tắt nhận chuột (vùng trong suốt xuyên qua)
   setDesktopHover: (interactive: boolean): Promise<boolean> =>
     ipcRenderer.invoke('desktop-translate:hover', interactive),
+  // (Cửa sổ popup) Biểu tượng -> thẻ; trả về chiều cao tối đa của thẻ (null nếu không còn biểu tượng)
+  expandDesktopTranslate: (): Promise<{ maxHeight: number } | null> =>
+    ipcRenderer.invoke('desktop-translate:expand'),
+  // (Cửa sổ popup) Báo chiều cao thật của thẻ để main đặt cửa sổ cho vừa
+  resizeDesktopTranslate: (height: number): Promise<boolean> =>
+    ipcRenderer.invoke('desktop-translate:resize', height),
+  // (Cửa sổ popup) Ghim / bỏ ghim thẻ
+  pinDesktopTranslate: (on: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('desktop-translate:pin', on),
+  // (Cửa sổ popup) Kéo thẻ bằng phần đầu: báo nhịp, main dời cửa sổ theo con trỏ
+  dragDesktopTranslate: (phase: 'start' | 'move' | 'end'): void =>
+    ipcRenderer.send('desktop-translate:drag', phase),
+  // (Cửa sổ popup) Main tự ghim thẻ khi người dùng kéo nó đi
+  onDesktopTranslatePinned: (cb: (on: boolean) => void): (() => void) => {
+    const h = (_e: IpcRendererEvent, on: boolean) => cb(on)
+    ipcRenderer.on('desktop-translate:pinned', h)
+    return () => ipcRenderer.removeListener('desktop-translate:pinned', h)
+  },
+  // (Cửa sổ popup) Thẻ được kéo tới chỗ mới -> chiều cao tối đa mới
+  onDesktopTranslateLayout: (cb: (layout: { maxHeight: number }) => void): (() => void) => {
+    const h = (_e: IpcRendererEvent, layout: { maxHeight: number }) => cb(layout)
+    ipcRenderer.on('desktop-translate:layout', h)
+    return () => ipcRenderer.removeListener('desktop-translate:layout', h)
+  },
+  // (Cửa sổ popup) Sao chép qua clipboard của main
+  copyDesktopText: (text: string): Promise<boolean> =>
+    ipcRenderer.invoke('desktop-translate:copy', text),
+  // (Cửa sổ popup) Đóng thẻ, mở cửa sổ Dịch nhanh (Alt+X) với sẵn chữ
+  openInQuickTranslate: (text: string): Promise<boolean> =>
+    ipcRenderer.invoke('desktop-translate:open-full', text),
   // (Cửa sổ popup) Lưu từ (kèm bộ từ đã chọn) / đóng popup
   saveDesktopTranslate: (entry: SaveEntry, deckId?: string): Promise<boolean> =>
     ipcRenderer.invoke('desktop-translate:save', { entry, deckId }),
-  // Đóng popup; trả về true nếu popup đang mở
-  closeDesktopTranslate: (): Promise<boolean> => ipcRenderer.invoke('desktop-translate:close'),
+  // Đóng popup; trả về true nếu popup đang mở và vừa được đóng. force = lệnh từ
+  // chính thẻ; không force thì thẻ đang ghim được giữ lại.
+  closeDesktopTranslate: (force?: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('desktop-translate:close', force === true),
   // (Thẻ Nhắc chép câu) Báo chữ vừa bôi -> main hiện popup dịch tại con trỏ khi hook
   // chuột toàn cục không chạy (phạm vi "chỉ trong EngMaster"). true = đã hiện popup.
   showDesktopTranslateText: (text: string): Promise<boolean> =>

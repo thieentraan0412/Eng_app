@@ -19,6 +19,15 @@ export interface SaveEntry {
 // Phạm vi "dịch khi bôi chữ": 'system' = mọi app trên máy, 'app' = chỉ trong EngMaster
 export type DesktopTranslateScope = 'system' | 'app'
 
+// Trạng thái popup dịch khi bôi chữ (main gửi cho cửa sổ popup)
+// mode: 'icon' = biểu tượng nhỏ chờ rê chuột · 'card' = thẻ dịch · 'hidden' = đã ẩn
+export interface DesktopTranslateState {
+  text: string
+  mode: 'hidden' | 'icon' | 'card'
+  pinned: boolean
+  maxHeight: number // chiều cao tối đa của thẻ (px), 0 khi chưa mở thẻ
+}
+
 export type UpdateStatus =
   | { state: 'checking' | 'none' }
   | { state: 'available' | 'ready'; version: string }
@@ -99,11 +108,19 @@ export interface EngMasterApi {
   setQuickTranslateSelection: (text: string) => Promise<boolean>
   getQuickTranslateSeed: () => Promise<string>
   onQuickSave: (cb: (payload: { entry: SaveEntry; deckId?: string }) => void) => () => void
-  onDesktopTranslateText: (cb: (text: string) => void) => () => void
-  requestDesktopText: () => Promise<string>
+  onDesktopTranslateText: (cb: (state: DesktopTranslateState) => void) => () => void
+  requestDesktopText: () => Promise<DesktopTranslateState>
   setDesktopHover: (interactive: boolean) => Promise<boolean>
+  expandDesktopTranslate: () => Promise<{ maxHeight: number } | null>
+  resizeDesktopTranslate: (height: number) => Promise<boolean>
+  pinDesktopTranslate: (on: boolean) => Promise<boolean>
+  dragDesktopTranslate: (phase: 'start' | 'move' | 'end') => void
+  onDesktopTranslatePinned: (cb: (on: boolean) => void) => () => void
+  onDesktopTranslateLayout: (cb: (layout: { maxHeight: number }) => void) => () => void
+  copyDesktopText: (text: string) => Promise<boolean>
+  openInQuickTranslate: (text: string) => Promise<boolean>
   saveDesktopTranslate: (entry: SaveEntry, deckId?: string) => Promise<boolean>
-  closeDesktopTranslate: () => Promise<boolean>
+  closeDesktopTranslate: (force?: boolean) => Promise<boolean>
   showDesktopTranslateText: (text: string) => Promise<boolean>
 
   // Nhắc chép câu (cửa sổ câu lớn nổi trên mọi ứng dụng)

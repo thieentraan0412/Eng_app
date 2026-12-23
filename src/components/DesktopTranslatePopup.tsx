@@ -1,86 +1,304 @@
-import { useEffect, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
+import Icon from './Icon'
 import {
   translate,
-  translateOnline,
+  translateOnlineDetailed,
   translateSenses,
   groupSensesByPos,
+  glossPhrase,
   isSingleWord,
+  isAllProperNouns,
+  hasVietnameseMarks,
   type PosSenses,
 } from '../services/translation'
+import { lookupWordDetails, posLabelVi, type DictionaryPosGroup } from '../services/dictionaryDetails'
 import { shortPos } from '../services/enrich'
+import { speak, stopSpeaking, ttsSupported } from '../services/tts'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
+import type { DesktopTranslateState } from '../vite-env'
+import '../styles/desktoptranslate.css'
 
-// Kết quả hiển thị trong popup toàn màn hình
-type View =
-  | { kind: 'word'; word: string; phonetic?: string; pos?: string; vi: string } // từ điển offline
-  | { kind: 'online'; text: string; vi: string } // dịch online
-  | { kind: 'loading' }
-  | { kind: 'error' }
-  | null
+// ============================================================
+// Popup dịch khi bôi chữ ở BẤT KỲ app nào (cửa sổ riêng, trong suốt).
+//   Biểu tượng: bôi chữ xong main chỉ hiện nút nhỏ cạnh con trỏ. Rê chuột vào
+//     là tải trước bản dịch; giữ 250ms hoặc bấm thì xin main mở thẻ.
+//   Thẻ nhiều nguồn: mỗi nguồn một khối gập/mở được, trạng thái riêng.
+//     Từ đơn: Từ điển EngMaster (offline) · Google Dịch · Anh–Anh & ví dụ
+//     Câu/cụm: Google Dịch · Nghĩa từng từ (offline)
+//   Bấm một dòng nghĩa bất kỳ để đổ vào ô "Nghĩa lưu", rồi Lưu vào bộ từ.
+// Mockup: EngMaster_Redesign/13-dich-nhanh
+// ============================================================
 
-// Cửa sổ popup dịch nhanh khi bôi chữ ở BẤT KỲ đâu trên desktop.
-// Nhận đoạn chữ từ main (IPC) -> dịch offline trước, không có thì online.
-export default function DesktopTranslatePopup() {
-  const [text, setText] = useState('')
-  const [view, setView] = useState<View>(null)
-  const [saved, setSaved] = useState(false)
-  // Nghĩa tiếng Việt SỬA ĐƯỢC trước khi lưu (khởi tạo từ kết quả dịch)
-  const [vi, setVi] = useState('')
-  // Nghĩa gom theo TỪ LOẠI (n, v, adj…) — bấm chip để đổi nghĩa theo loại
-  const [posGroups, setPosGroups] = useState<PosSenses[]>([])
-  const [posSel, setPosSel] = useState<string | null>(null)
-  // Bộ từ đích để lưu vào (dùng chung phiên đăng nhập với cửa sổ chính)
-  const [decks, setDecks] = useState<Deck[]>([])
-  const [deckId, setDeckId] = useState('')
+const HOVER_OPEN_MS = 250
+const SECTIONS_KEY = 'desktop_translate_sections' // khối nào đang gập (nhớ giữa các lần)
+const POS_ORDER = ['n', 'v', 'adj', 'adv']
 
-  // Kết quả dịch mới -> đổ vào ô nghĩa để người dùng chỉnh
+type Status = 'loading' | 'ok' | 'empty' | 'error' | 'nomeaning'
+type SourceId = 'offline' | 'google' | 'en' | 'gloss'
+
+const SOURCE_META: Record<SourceId, { mark: string; name: string; tag: string }> = {
+  offline: { mark: 'E', name: 'Từ điển EngMaster', tag: 'offline' },
+  google: { mark: 'G', name: 'Google Dịch', tag: 'online' },
+  en: { mark: 'A', name: 'Anh–Anh & ví dụ', tag: 'online' },
+  gloss: { mark: 'E', name: 'Nghĩa từng từ', tag: 'offline' },
+}
+
+function readOpenMap(): Partial<Record<SourceId, boolean>> {
+  try {
+    return JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? '{}') ?? {}
+  } catch {
+    return {}
+  }
+}
+
+// Cửa sổ popup sống suốt phiên -> đọc lại chủ đề Sáng/Tối của app mỗi lần hiện
+function applyTheme() {
+  const theme = localStorage.getItem('theme')
+  if (theme) document.documentElement.dataset.theme = theme
+}
+
+// ------------------------------------------------------------------ Dữ liệu
+interface GoogleResult {
+  status: Status
+  text?: string
+  unchanged?: boolean
+}
+
+// Tải các nguồn cho một đoạn chữ. active = false thì chưa gọi mạng (biểu tượng
+// chưa được rê tới) — bôi chữ chỉ để copy không tốn request nào.
+function useSources(text: string, active: boolean) {
+  const kind: 'word' | 'phrase' = isSingleWord(text) ? 'word' : 'phrase'
+  const offline = useMemo(() => (kind === 'word' ? translate(text) : null), [kind, text])
+  const words = useMemo(() => text.trim().split(/\s+/).filter(Boolean), [text])
+  const gloss = useMemo(() => (kind === 'phrase' ? glossPhrase(text) : []), [kind, text])
+  const [attempt, setAttempt] = useState(0) // bấm "Thử lại" -> tải lại các nguồn online
+  const [google, setGoogle] = useState<GoogleResult>({ status: 'loading' })
+  const [senses, setSenses] = useState<PosSenses[] | null>(null)
+  const [details, setDetails] = useState<{ groups: DictionaryPosGroup[]; phonetic?: string } | null>(
+    null,
+  )
+
   useEffect(() => {
-    if (view?.kind === 'word' || view?.kind === 'online') setVi(view.vi)
-    else setVi('')
-  }, [view])
-
-  // Từ đơn -> tra đa nghĩa online, gom theo từ loại để hiện dãy chip n/v/adj…
-  useEffect(() => {
-    setPosSel(null)
-    setPosGroups([])
-    if (!text || !isSingleWord(text)) return
+    if (!active) return
     let cancelled = false
-    translateSenses(text.trim().toLowerCase()).then((list) => {
-      if (!cancelled) setPosGroups(groupSensesByPos(list))
-    })
+    setGoogle({ status: 'loading' })
+    translateOnlineDetailed(text)
+      .then((o) => {
+        if (cancelled) return
+        if (o.status === 'ok') setGoogle({ status: 'ok', text: o.text, unchanged: o.unchanged })
+        else setGoogle({ status: o.status === 'no-meaning' ? 'nomeaning' : 'error' })
+      })
+      .catch(() => !cancelled && setGoogle({ status: 'error' }))
     return () => {
       cancelled = true
     }
-  }, [text])
+  }, [active, text, attempt])
 
-  // Nhận đoạn chữ cần dịch từ tiến trình main
   useEffect(() => {
-    const off = window.api.onDesktopTranslateText((t) => {
-      setSaved(false)
-      setText(t)
-    })
-    // Vừa mount: chủ động hỏi đoạn chữ hiện tại (phòng khi main đã gửi trước lúc sẵn sàng)
-    window.api.requestDesktopText().then((t) => {
-      if (t) {
-        setSaved(false)
-        setText(t)
-      }
-    })
-    // Esc để đóng
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') window.api.closeDesktopTranslate()
-    }
-    window.addEventListener('keydown', onKey)
+    if (!active || kind !== 'word') return
+    let cancelled = false
+    const word = text.trim().toLowerCase()
+    setSenses(null)
+    setDetails(null)
+    translateSenses(word)
+      .then((list) => !cancelled && setSenses(groupSensesByPos(list)))
+      .catch(() => !cancelled && setSenses([]))
+    lookupWordDetails(word)
+      .then((d) => !cancelled && setDetails({ groups: d.groups, phonetic: d.phonetic }))
+      .catch(() => !cancelled && setDetails({ groups: [] }))
     return () => {
-      off()
-      window.removeEventListener('keydown', onKey)
+      cancelled = true
+    }
+  }, [active, kind, text, attempt])
+
+  // Anh–Anh chỉ dùng định nghĩa + ví dụ. Không có gì mà Google cũng không với tới
+  // được thì là mất mạng, không phải "từ này không có định nghĩa".
+  const enGroups = (details?.groups ?? []).filter((g) => g.usages.length > 0)
+  const enStatus: Status = !details
+    ? 'loading'
+    : enGroups.length > 0
+      ? 'ok'
+      : google.status === 'error'
+        ? 'error'
+        : 'empty'
+
+  return {
+    kind,
+    offline,
+    words,
+    gloss,
+    google,
+    senses: senses ?? [],
+    sensesLoading: kind === 'word' && senses === null,
+    enGroups,
+    enStatus,
+    phonetic: offline?.phonetic || details?.phonetic,
+    retry: () => setAttempt((n) => n + 1),
+  }
+}
+
+// ------------------------------------------------------------------ Gốc
+// Mỗi lần main đưa chữ mới (biểu tượng mới, hoặc thẻ ghim nhận chữ khác) thì dựng
+// lại toàn bộ (key) để kết quả cũ không lẫn sang chữ mới.
+export default function DesktopTranslatePopup() {
+  const [state, setState] = useState<DesktopTranslateState | null>(null)
+  const [seq, setSeq] = useState(0)
+  const lastRef = useRef<DesktopTranslateState | null>(null)
+
+  const apply = useCallback((s: DesktopTranslateState | null | undefined) => {
+    if (!s || typeof s !== 'object') return
+    const prev = lastRef.current
+    lastRef.current = s
+    if (s.mode !== 'hidden') applyTheme()
+    if (!prev || prev.mode === 'hidden' || s.mode === 'icon' || s.text !== prev.text)
+      setSeq((n) => n + 1)
+    setState(s)
+  }, [])
+
+  useEffect(() => {
+    const off = window.api.onDesktopTranslateText(apply)
+    // Vừa mount: chủ động hỏi trạng thái hiện tại (phòng khi main đã gửi trước lúc sẵn sàng)
+    void window.api.requestDesktopText().then(apply)
+    return off
+  }, [apply])
+
+  if (!state || state.mode === 'hidden' || !state.text) return null
+  return <Translator key={seq} initial={state} />
+}
+
+// ------------------------------------------------------------------ Biểu tượng + thẻ
+function Translator({ initial }: { initial: DesktopTranslateState }) {
+  const text = initial.text
+  const [mode, setMode] = useState<'icon' | 'expanding' | 'card'>(
+    initial.mode === 'card' ? 'card' : 'icon',
+  )
+  const [pinned, setPinned] = useState(initial.pinned)
+  const [maxH, setMaxH] = useState(initial.maxHeight || 560)
+  const [prefetch, setPrefetch] = useState(false)
+  const src = useSources(text, prefetch || mode !== 'icon')
+
+  // Main tự ghim khi người dùng kéo thẻ; kéo tới chỗ mới thì đổi chiều cao tối đa
+  useEffect(() => {
+    const offPin = window.api.onDesktopTranslatePinned((on) => setPinned(on))
+    const offLayout = window.api.onDesktopTranslateLayout((l) => setMaxH(l.maxHeight))
+    return () => {
+      offPin()
+      offLayout()
     }
   }, [])
 
-  // Nạp danh sách bộ từ mỗi khi có đoạn chữ mới; mặc định chọn bộ dùng gần nhất / mới nhất.
-  // Cửa sổ popup dùng chung session Supabase (localStorage cùng origin) nên gọi được CloudApi.
+  const expand = useCallback(async () => {
+    setMode((m) => (m === 'icon' ? 'expanding' : m))
+    const r = await window.api.expandDesktopTranslate()
+    if (!r) return // biểu tượng đã bị ẩn trong lúc chờ
+    setMaxH(r.maxHeight)
+    setMode('card')
+  }, [])
+
+  if (mode === 'icon') return <TranslateIcon onPrefetch={() => setPrefetch(true)} onOpen={expand} />
+  if (mode === 'expanding') return null
+  return (
+    <TranslateCard
+      text={text}
+      src={src}
+      pinned={pinned}
+      maxH={maxH}
+      onPin={(on) => {
+        setPinned(on)
+        void window.api.pinDesktopTranslate(on)
+      }}
+    />
+  )
+}
+
+function TranslateIcon({ onPrefetch, onOpen }: { onPrefetch: () => void; onOpen: () => void }) {
+  const [arming, setArming] = useState(false)
+  const timer = useRef(0)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  return (
+    <div className="dt-root is-icon">
+      <button
+        type="button"
+        className={arming ? 'dt-fab is-arming' : 'dt-fab'}
+        aria-label="Dịch đoạn đã chọn"
+        title="Dịch đoạn đã chọn"
+        onMouseEnter={() => {
+          void window.api.setDesktopHover(true)
+          onPrefetch() // tải trước ngay khi rê vào
+          setArming(true)
+          timer.current = window.setTimeout(onOpen, HOVER_OPEN_MS)
+        }}
+        onMouseLeave={() => {
+          window.clearTimeout(timer.current)
+          setArming(false)
+          void window.api.setDesktopHover(false)
+        }}
+        onClick={() => {
+          window.clearTimeout(timer.current)
+          onPrefetch()
+          onOpen()
+        }}
+      >
+        <Icon name="lang" />
+        <svg className="dt-arc" viewBox="0 0 40 40" aria-hidden="true">
+          <circle cx="20" cy="20" r="18" />
+        </svg>
+      </button>
+    </div>
+  )
+}
+
+type Sources = ReturnType<typeof useSources>
+
+function TranslateCard({
+  text,
+  src,
+  pinned,
+  maxH,
+  onPin,
+}: {
+  text: string
+  src: Sources
+  pinned: boolean
+  maxH: number
+  onPin: (on: boolean) => void
+}) {
+  const cardRef = useRef<HTMLDivElement>(null)
+  const isWord = src.kind === 'word'
+  const headword = (isWord && src.offline?.word) || text.trim()
+
+  // Nghĩa sẽ lưu: người dùng bấm/sửa rồi thì không tự ghi đè nữa
+  const [vi, setVi] = useState('')
+  const [touched, setTouched] = useState(false)
+  const [picked, setPicked] = useState<{ text: string; pos?: string } | null>(null)
+  const [posFilter, setPosFilter] = useState('all')
+  const [saved, setSaved] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [speaking, setSpeaking] = useState(false)
+  const [srcOpen, setSrcOpen] = useState(false) // câu dài: xem hết câu gốc
+  const [openMap, setOpenMap] = useState(readOpenMap)
+  const [forceOpen, setForceOpen] = useState<Partial<Record<SourceId, boolean>>>({})
+  const [decks, setDecks] = useState<Deck[]>([])
+  const [deckId, setDeckId] = useState('')
+
+  // Ô Nghĩa lưu mặc định: từ điển offline có ngay thì lấy; không thì chờ Google
   useEffect(() => {
-    if (!text) return
+    if (touched) return
+    if (isWord && src.offline?.vi) setVi(src.offline.vi)
+    else if (src.google.status === 'ok' && !src.google.unchanged) setVi(src.google.text ?? '')
+  }, [touched, isWord, src.offline, src.google])
+
+  // Bộ từ: mặc định bộ dùng gần nhất. Popup dùng chung phiên Supabase với cửa sổ
+  // chính (localStorage cùng origin) nên gọi được CloudApi.
+  useEffect(() => {
     CloudApi.listDecks()
       .then((ds) => {
         setDecks(ds)
@@ -92,172 +310,543 @@ export default function DesktopTranslatePopup() {
         })
       })
       .catch(() => {})
-  }, [text])
+  }, [])
 
-  // Dịch khi có đoạn chữ mới
+  // Báo chiều cao thật để main đặt cửa sổ vừa khít thẻ
   useEffect(() => {
-    if (!text) {
-      setView(null)
-      return
-    }
-    let cancelled = false
+    const el = cardRef.current
+    if (!el) return
+    const report = () => void window.api.resizeDesktopTranslate(Math.ceil(el.getBoundingClientRect().height))
+    report()
+    const ro = new ResizeObserver(report)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
-    if (isSingleWord(text)) {
-      const r = translate(text)
-      if (r.vi) {
-        setView({ kind: 'word', word: r.word, phonetic: r.phonetic, pos: r.pos, vi: r.vi })
-        return
-      }
+  // Esc trong thẻ = đóng (kể cả khi đang ghim)
+  useEffect(() => {
+    // Biểu tượng bị gỡ khi mở thẻ nên không có mouseleave -> cửa sổ còn đang nhận
+    // chuột. Trả về click-xuyên-qua; con trỏ vào thẻ thì mouseenter bật lại.
+    void window.api.setDesktopHover(false)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') void window.api.closeDesktopTranslate(true)
     }
-
-    setView({ kind: 'loading' })
-    translateOnline(text).then((vi) => {
-      if (cancelled) return
-      setView(vi ? { kind: 'online', text, vi } : { kind: 'error' })
-    })
+    window.addEventListener('keydown', onKey)
     return () => {
-      cancelled = true
+      window.removeEventListener('keydown', onKey)
+      stopSpeaking()
     }
-  }, [text])
+  }, [])
 
-  if (!view) return null
+  // Từ loại có trong mọi nguồn -> hàng chip lọc chung
+  const posList = useMemo(() => {
+    const seen: string[] = []
+    for (const g of src.senses) if (!seen.includes(g.pos)) seen.push(g.pos)
+    for (const g of src.enGroups) if (!seen.includes(g.pos)) seen.push(g.pos)
+    const rank = (p: string) => (POS_ORDER.includes(p) ? POS_ORDER.indexOf(p) : POS_ORDER.length)
+    return seen.sort((a, b) => rank(a) - rank(b))
+  }, [src.senses, src.enGroups])
+  const inPos = (p: string) => posFilter === 'all' || posFilter === p
 
-  const canSave = view.kind === 'word' || view.kind === 'online'
-
-  // Từ loại đang chọn: người dùng bấm chip > loại từ điển offline > loại đầu danh sách
-  const defaultPos = view.kind === 'word' && view.pos ? shortPos(view.pos) : undefined
+  // Từ loại lưu kèm: nghĩa vừa bấm thuộc loại nào > loại đang lọc > loại của từ điển offline > loại đầu
+  const offlinePos = src.offline?.pos ? shortPos(src.offline.pos) : undefined
   const activePos =
-    posSel ??
-    (defaultPos && posGroups.some((g) => g.pos === defaultPos) ? defaultPos : posGroups[0]?.pos)
+    picked?.pos ??
+    (posFilter !== 'all'
+      ? posFilter
+      : offlinePos && posList.includes(offlinePos)
+        ? offlinePos
+        : posList[0] ?? offlinePos)
 
-  const pickPos = (g: PosSenses) => {
-    setPosSel(g.pos)
-    setVi(g.vis.slice(0, 3).join(', ')) // nghĩa đổi theo từ loại (tối đa 3 nghĩa)
+  const pick = (value: string, pos?: string) => {
+    setVi(value)
+    setPicked({ text: value, pos })
+    setTouched(true)
     setSaved(false)
   }
 
-  const handleSave = () => {
-    // Lưu nghĩa người dùng đã chỉnh; bỏ trống -> dùng nghĩa dịch gốc
-    const meaning = vi.trim() || (view.kind === 'word' || view.kind === 'online' ? view.vi : '')
-    if (view.kind === 'word') {
-      window.api.saveDesktopTranslate(
-        { word: view.word, meaning, phonetic: view.phonetic, pos: activePos },
-        deckId || undefined,
-      )
-    } else if (view.kind === 'online') {
-      window.api.saveDesktopTranslate(
-        { word: view.text, meaning, pos: activePos },
-        deckId || undefined,
-      )
+  const choosePos = (p: string) => {
+    setPosFilter(p)
+    // Đổi từ loại -> ô Nghĩa lưu nhận tối đa 3 nghĩa của loại đó (như popup cũ)
+    const g = src.senses.find((x) => x.pos === p)
+    if (p !== 'all' && g) {
+      setVi(g.vis.slice(0, 3).join(', '))
+      setPicked({ text: '', pos: p })
+      setTouched(true)
+      setSaved(false)
     }
+  }
+
+  const toggleSection = (id: SourceId, open: boolean, empty: boolean) => {
+    if (empty) {
+      setForceOpen((m) => ({ ...m, [id]: !open }))
+      return
+    }
+    const next = { ...openMap, [id]: !open }
+    setOpenMap(next)
+    localStorage.setItem(SECTIONS_KEY, JSON.stringify(next))
+  }
+
+  const save = () => {
+    const meaning = vi.trim()
+    if (!meaning || saved) return
+    window.api.saveDesktopTranslate(
+      { word: headword, meaning, phonetic: isWord ? src.phonetic : undefined, pos: activePos },
+      deckId || undefined,
+    )
     if (deckId) localStorage.setItem('last_deck_id', deckId) // nhớ bộ gần nhất
     setSaved(true)
   }
 
-  // Dãy chip từ loại — bấm để đổi nghĩa theo n / v / adj / adv…
-  const posChips = posGroups.length > 0 && (
-    <div className="tp-pos-row">
-      {posGroups.map((g) => (
-        <button
-          key={g.pos}
-          type="button"
-          className={g.pos === activePos ? 'tp-pos-chip active' : 'tp-pos-chip'}
-          title={g.vis.join(', ')}
-          onClick={() => pickPos(g)}
-        >
-          {g.pos}
-        </button>
-      ))}
-    </div>
+  const copy = async () => {
+    if (!vi.trim()) return
+    await window.api.copyDesktopText(vi.trim())
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1600)
+  }
+
+  const toggleSpeak = () => {
+    if (speaking) {
+      stopSpeaking()
+      setSpeaking(false)
+      return
+    }
+    setSpeaking(true)
+    speak(isWord ? headword : text, isWord ? 0.86 : 0.95, () => setSpeaking(false))
+  }
+
+  // Kéo thẻ bằng phần đầu thẻ (trừ nút / câu gốc): main dời cửa sổ theo con trỏ
+  const dragging = useRef(false)
+  const onHeadPointerDown = (e: ReactPointerEvent) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button, .dt-srctext')) return
+    dragging.current = true
+    e.currentTarget.setPointerCapture(e.pointerId)
+    window.api.dragDesktopTranslate('start')
+  }
+  const onHeadPointerMove = () => {
+    if (dragging.current) window.api.dragDesktopTranslate('move')
+  }
+  const onHeadPointerUp = () => {
+    if (!dragging.current) return
+    dragging.current = false
+    window.api.dragDesktopTranslate('end')
+  }
+
+  const pickBtn = (value: string, opts: { pos?: string; className?: string; children?: ReactNode } = {}) => (
+    <button
+      type="button"
+      key={`${opts.pos ?? ''}|${value}`}
+      className={`dt-pick${opts.className ? ` ${opts.className}` : ''}${picked?.text === value ? ' is-picked' : ''}`}
+      onClick={() => pick(value, opts.pos)}
+      title="Bấm để dùng nghĩa này khi lưu"
+    >
+      {opts.children ?? value}
+    </button>
   )
 
-  // Ô nghĩa sửa được — textarea tự giãn theo nội dung (nghĩa dài không bị cắt);
-  // Enter = lưu luôn, Shift+Enter = xuống dòng
-  const viInput = (
-    <textarea
-      className="tp-edit"
-      rows={1}
-      value={vi}
-      title="Sửa nghĩa trước khi lưu"
-      onChange={(e) => {
-        setVi(e.target.value)
-        setSaved(false) // sửa lại sau khi lưu -> cho lưu tiếp
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.shiftKey && canSave && !saved) {
-          e.preventDefault()
-          handleSave()
-        }
-      }}
-    />
-  )
+  // ---------------- Các khối nguồn
+  const sections: { id: SourceId; status: Status; state: ReactNode; body: ReactNode }[] = []
+
+  if (isWord) {
+    const off = src.offline
+    sections.push({
+      id: 'offline',
+      status: off?.vi ? 'ok' : 'empty',
+      state: off?.vi ? '1 nghĩa' : 'Không có kết quả',
+      body: !off?.vi ? (
+        <p className="dt-empty">Từ này chưa có trong từ điển offline.</p>
+      ) : offlinePos && !inPos(offlinePos) ? (
+        // Đang lọc từ loại khác -> khối offline cũng theo bộ lọc chung
+        <p className="dt-empty">Không có nghĩa {posLabelVi(posFilter).toLowerCase()} trong từ điển offline.</p>
+      ) : (
+        pickBtn(off.vi, {
+          pos: offlinePos,
+          children: (
+            <>
+              {off.pos && <span className="dt-pos">{shortPos(off.pos)}</span>}
+              {off.vi}
+            </>
+          ),
+        })
+      ),
+    })
+  }
+
+  {
+    const g = src.google
+    const senseCount = src.senses.reduce((n, x) => n + x.vis.length, 0)
+    const hasSenses = isWord && senseCount > 0
+    const status: Status = hasSenses && g.status !== 'ok' ? 'ok' : g.status
+    let state: ReactNode = null
+    let body: ReactNode = null
+    if (status === 'loading') {
+      state = <Loading />
+      body = <Skeleton />
+    } else if (status === 'error') {
+      state = 'Mất kết nối'
+      body = <ErrorRow onRetry={src.retry} />
+    } else if (status === 'nomeaning') {
+      state = 'Không có nghĩa'
+      body = (
+        <p className="dt-note">
+          Không tìm thấy nghĩa tiếng Việt của “{headword}”. Có thể là chữ gõ sai, tên riêng hoặc viết
+          tắt.
+        </p>
+      )
+    } else {
+      state = isWord ? `${Math.max(senseCount, 1)} nghĩa` : 'Đã dịch'
+      body = (
+        <>
+          {g.status === 'ok' && g.text && pickBtn(g.text, { className: isWord ? 'dt-primary' : 'dt-primary long' })}
+          {g.unchanged && (
+            <p className="dt-note">
+              {isAllProperNouns(text)
+                ? 'Đây là tên riêng hoặc viết tắt nên được giữ nguyên.'
+                : hasVietnameseMarks(text)
+                  ? 'Đoạn này đã là tiếng Việt nên được giữ nguyên.'
+                  : 'Các phần được giữ nguyên thường là tên riêng, viết tắt hoặc chữ gõ sai.'}
+            </p>
+          )}
+          {src.senses
+            .filter((x) => inPos(x.pos))
+            .map((x) => (
+              <div className="dt-grp" key={x.pos}>
+                <span className="dt-pos" title={posLabelVi(x.pos)}>
+                  {x.pos}
+                </span>
+                <div className="dt-senses">{x.vis.map((v) => pickBtn(v, { pos: x.pos, className: 'dt-sense' }))}</div>
+              </div>
+            ))}
+          {isWord && src.sensesLoading && <Skeleton short />}
+        </>
+      )
+    }
+    sections.push({ id: 'google', status, state, body })
+  }
+
+  if (isWord) {
+    const st = src.enStatus
+    let state: ReactNode = null
+    let body: ReactNode = null
+    if (st === 'loading') {
+      state = <Loading />
+      body = <Skeleton />
+    } else if (st === 'error') {
+      state = 'Mất kết nối'
+      body = <ErrorRow onRetry={src.retry} />
+    } else if (st === 'empty') {
+      state = 'Không có kết quả'
+      body = <p className="dt-empty">Không tìm thấy định nghĩa Anh–Anh cho “{headword}”.</p>
+    } else {
+      const total = src.enGroups.reduce((n, g) => n + g.usages.length, 0)
+      const visible = src.enGroups.filter((g) => inPos(g.pos))
+      // "Tất cả": mỗi từ loại 1 định nghĩa cho gọn; đã chọn một từ loại thì tới 3
+      const per = posFilter === 'all' ? 1 : 3
+      const shown = visible.reduce((n, g) => n + Math.min(g.usages.length, per), 0)
+      const hidden = visible.reduce((n, g) => n + g.usages.length, 0) - shown
+      state = `${total} định nghĩa`
+      body = (
+        <>
+          {visible.map((g) => (
+            <div key={g.pos}>
+              <div className="dt-grp-label">
+                <span className="dt-pos">{g.pos}</span>
+                {posLabelVi(g.pos)}
+              </div>
+              {g.usages.slice(0, per).map((u, i) => (
+                <div className="dt-usage" key={`${u.definition}-${i}`}>
+                  <span className="dt-usage-no">{i + 1}</span>
+                  <div>
+                    {pickBtn(u.definitionVi ?? u.definition, { pos: g.pos })}
+                    {u.definitionVi && <p className="dt-def-en">{u.definition}</p>}
+                    {u.example && (
+                      <div className="dt-ex">
+                        <q>{u.example}</q>
+                        {u.exampleVi && <span>{u.exampleVi}</span>}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+          {hidden > 0 && (
+            <button type="button" className="dt-link" onClick={() => void window.api.openInQuickTranslate(text)}>
+              Xem thêm {hidden} định nghĩa trong Dịch nhanh <Icon name="right" />
+            </button>
+          )}
+        </>
+      )
+    }
+    sections.push({ id: 'en', status: st, state, body })
+  } else {
+    sections.push({
+      id: 'gloss',
+      status: 'ok',
+      state: `${src.words.length} từ`,
+      body: (
+        <>
+          <dl className="dt-gloss">
+            {src.gloss.map((g, i) => (
+              <div className="dt-gloss-item" key={`${g.word}-${i}`}>
+                <dt>{g.word}</dt>
+                <dd className={g.vi ? undefined : 'none'}>{g.vi ?? '—'}</dd>
+              </div>
+            ))}
+          </dl>
+          {src.words.length > src.gloss.length && (
+            <p className="dt-note">+{src.words.length - src.gloss.length} từ nữa</p>
+          )}
+        </>
+      ),
+    })
+  }
+
+  const isSentence = /[.!?]["”’)]?$/.test(text.trim()) || src.words.length > 6
 
   return (
-    <div
-      className="translate-popup desktop"
-      // Vào thẻ -> bật nhận chuột (để bấm nút); rời thẻ -> để click xuyên qua
-      onMouseEnter={() => window.api.setDesktopHover(true)}
-      onMouseLeave={() => window.api.setDesktopHover(false)}
-    >
-      <button
-        className="tp-close"
-        title="Đóng (Esc)"
-        onClick={() => window.api.closeDesktopTranslate()}
+    <div className="dt-root">
+      <div
+        ref={cardRef}
+        className={pinned ? 'dt-card is-pinned' : 'dt-card'}
+        style={{ maxHeight: maxH }}
+        role="dialog"
+        aria-label="Bản dịch"
+        // Vào thẻ -> bật nhận chuột (để bấm nút); rời thẻ -> để click xuyên qua
+        onMouseEnter={() => void window.api.setDesktopHover(true)}
+        onMouseLeave={() => {
+          if (!dragging.current) void window.api.setDesktopHover(false)
+        }}
       >
-        ✕
-      </button>
-
-      {view.kind === 'loading' && <div className="tp-vi tp-empty">Đang dịch…</div>}
-
-      {view.kind === 'error' && (
-        <div className="tp-vi tp-empty">Không dịch được (cần kết nối mạng)</div>
-      )}
-
-      {view.kind === 'word' && (
-        <>
-          <div className="tp-word">
-            {view.word}
-            {view.phonetic && <span className="tp-phonetic">{view.phonetic}</span>}
+        {/* ① Đầu thẻ — cũng là chỗ để kéo */}
+        <header
+          className="dt-head"
+          onPointerDown={onHeadPointerDown}
+          onPointerMove={onHeadPointerMove}
+          onPointerUp={onHeadPointerUp}
+          onPointerCancel={onHeadPointerUp}
+        >
+          <div className="dt-head-main">
+            {isWord ? (
+              <div className="dt-word">
+                <strong>{headword}</strong>
+                {src.phonetic && <span className="dt-phon">{src.phonetic}</span>}
+                {ttsSupported && (
+                  <button
+                    type="button"
+                    className={speaking ? 'dt-ibtn sm is-on' : 'dt-ibtn sm'}
+                    onClick={toggleSpeak}
+                    title={speaking ? 'Dừng đọc' : 'Nghe phát âm'}
+                    aria-label={speaking ? 'Dừng đọc' : 'Nghe phát âm'}
+                  >
+                    <Icon name={speaking ? 'stop' : 'speak'} />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <p
+                  className={srcOpen ? 'dt-srctext is-open' : 'dt-srctext'}
+                  onClick={() => setSrcOpen((v) => !v)}
+                  title={srcOpen ? 'Thu gọn' : 'Bấm để xem hết'}
+                >
+                  {text}
+                </p>
+                <div className="dt-meta">
+                  <span>
+                    {isSentence ? 'Câu' : 'Cụm từ'} · {src.words.length} từ
+                  </span>
+                  {ttsSupported && (
+                    <button
+                      type="button"
+                      className={speaking ? 'dt-ibtn sm is-on' : 'dt-ibtn sm'}
+                      onClick={toggleSpeak}
+                      title={speaking ? 'Dừng đọc' : 'Nghe câu'}
+                      aria-label={speaking ? 'Dừng đọc' : 'Nghe câu'}
+                    >
+                      <Icon name={speaking ? 'stop' : 'speak'} />
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
-          {posChips}
-          <div className="tp-vi edit">
-            {/* Chưa tải được nhóm từ loại -> vẫn hiện nhãn loại từ điển offline */}
-            {!posGroups.length && view.pos && <span className="tp-pos">{view.pos}</span>}
-            {viInput}
-          </div>
-        </>
-      )}
-
-      {view.kind === 'online' && (
-        <>
-          <div className="tp-word">{view.text}</div>
-          {posChips}
-          <div className="tp-vi edit">{viInput}</div>
-        </>
-      )}
-
-      {canSave && (
-        <>
-          {decks.length > 0 && (
-            <select
-              className="tp-deck"
-              value={deckId}
-              disabled={saved}
-              onChange={(e) => setDeckId(e.target.value)}
-              title="Chọn bộ từ để lưu vào"
+          <div className="dt-head-actions">
+            <button
+              type="button"
+              className="dt-ibtn"
+              aria-pressed={pinned}
+              onClick={() => onPin(!pinned)}
+              title={pinned ? 'Bỏ ghim' : 'Ghim thẻ (bấm ra ngoài không đóng)'}
+              aria-label={pinned ? 'Bỏ ghim' : 'Ghim thẻ'}
             >
-              {decks.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <button className="btn small full" onClick={handleSave} disabled={saved}>
-            {saved ? '✓ Đã lưu' : '➕ Lưu vào bộ từ'}
-          </button>
-        </>
-      )}
+              <Icon name="pin" />
+            </button>
+            <button
+              type="button"
+              className="dt-ibtn"
+              onClick={() => void window.api.openInQuickTranslate(text)}
+              title="Mở trong Dịch nhanh"
+              aria-label="Mở trong Dịch nhanh"
+            >
+              <Icon name="expand" />
+            </button>
+            <button
+              type="button"
+              className="dt-ibtn"
+              onClick={() => void window.api.closeDesktopTranslate(true)}
+              title="Đóng (Esc)"
+              aria-label="Đóng"
+            >
+              <Icon name="x" />
+            </button>
+          </div>
+        </header>
+
+        {/* Hàng chip từ loại — lọc chung cho các khối */}
+        {isWord && posList.length > 1 && (
+          <div className="dt-posbar" role="group" aria-label="Lọc theo từ loại">
+            <button
+              type="button"
+              className={posFilter === 'all' ? 'dt-chip is-active' : 'dt-chip'}
+              onClick={() => choosePos('all')}
+            >
+              Tất cả
+            </button>
+            {posList.map((p) => (
+              <button
+                type="button"
+                key={p}
+                className={posFilter === p ? 'dt-chip is-active' : 'dt-chip'}
+                onClick={() => choosePos(p)}
+              >
+                <b>{p}</b>
+                {posLabelVi(p)}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* ② Các khối nguồn — phần duy nhất cuộn */}
+        <div className="dt-body">
+          {sections.map(({ id, status, state, body }) => {
+            const empty = status === 'empty' || status === 'nomeaning'
+            const open = status === 'error' || (empty ? !!forceOpen[id] : openMap[id] !== false)
+            const meta = SOURCE_META[id]
+            return (
+              <section className={empty ? 'dt-src is-empty' : 'dt-src'} key={id} data-open={open}>
+                <button
+                  type="button"
+                  className="dt-src-head"
+                  aria-expanded={open}
+                  onClick={() => toggleSection(id, open, empty)}
+                >
+                  <span className="dt-mark">{meta.mark}</span>
+                  {meta.name}
+                  <span className="dt-tag">{meta.tag}</span>
+                  <span className={status === 'error' ? 'dt-state err' : 'dt-state'}>{state}</span>
+                  <Icon name="down" className="dt-chev" />
+                </button>
+                {open && <div className="dt-src-body">{body}</div>}
+              </section>
+            )
+          })}
+        </div>
+
+        {/* ③ Chân thẻ — đứng yên, luôn thấy nút Lưu */}
+        <footer className="dt-foot">
+          <label className="dt-field">
+            <span>Nghĩa lưu</span>
+            <input
+              className="dt-input"
+              value={vi}
+              placeholder="Bấm một nghĩa ở trên hoặc tự gõ"
+              onChange={(e) => {
+                setVi(e.target.value)
+                setPicked(null)
+                setTouched(true)
+                setSaved(false) // sửa lại sau khi lưu -> cho lưu tiếp
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  save()
+                }
+              }}
+            />
+          </label>
+          <div className="dt-row">
+            {decks.length > 0 && (
+              <select
+                className="dt-deck"
+                value={deckId}
+                disabled={saved}
+                onChange={(e) => setDeckId(e.target.value)}
+                aria-label="Bộ từ để lưu vào"
+                title="Chọn bộ từ để lưu vào"
+              >
+                {decks.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              className="dt-ibtn"
+              onClick={() => void copy()}
+              disabled={!vi.trim()}
+              title={copied ? 'Đã sao chép' : 'Sao chép nghĩa'}
+              aria-label="Sao chép nghĩa"
+            >
+              <Icon name={copied ? 'check' : 'copy'} />
+            </button>
+            <button
+              type="button"
+              className={saved ? 'dt-save is-saved' : 'dt-save'}
+              onClick={save}
+              disabled={!vi.trim()}
+              title={saved ? 'Đã lưu vào bộ từ' : 'Lưu vào bộ từ đã chọn (Enter)'}
+            >
+              <Icon name={saved ? 'check' : 'save'} />
+              {saved ? 'Đã lưu' : 'Lưu'}
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  )
+}
+
+function Loading() {
+  return (
+    <>
+      <span className="dt-spin" aria-hidden="true" />
+      Đang tra
+    </>
+  )
+}
+
+function Skeleton({ short = false }: { short?: boolean }) {
+  return (
+    <div className={short ? 'dt-skel short' : 'dt-skel'} aria-label="Đang tải">
+      <i />
+      <i />
+      {!short && <i />}
+    </div>
+  )
+}
+
+function ErrorRow({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="dt-err">
+      <Icon name="alert" />
+      Không kết nối được dịch vụ.
+      <button type="button" className="dt-retry" onClick={onRetry}>
+        <Icon name="refresh" />
+        Thử lại
+      </button>
     </div>
   )
 }

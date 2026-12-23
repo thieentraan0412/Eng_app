@@ -230,7 +230,31 @@ function lemmaCandidates(word: string): { lemma: string; pos: string[] }[] {
   return out
 }
 
-export async function translateSenses(word: string): Promise<OnlineSense[]> {
+// Cùng một từ thường được tra đa nghĩa hai lần gần như cùng lúc (thẻ dịch khi bôi
+// chữ gọi hàm này, lookupWordDetails cũng gọi). Endpoint gtx của Google chặn IP
+// gửi quá dày (HTTP 429), nên dùng chung một request. Chỉ giữ kết quả có nghĩa:
+// mảng rỗng có thể là lỗi mạng -> lần sau tra lại. Trả bản sao để nơi gọi sửa
+// mảng thoải mái mà không làm hỏng cache.
+const sensesCache = new Map<string, Promise<OnlineSense[]>>()
+const SENSES_CACHE_MAX = 300
+
+export function translateSenses(word: string): Promise<OnlineSense[]> {
+  let request = sensesCache.get(word)
+  if (!request) {
+    request = lookupSenses(word).then((list) => {
+      if (!list.length) sensesCache.delete(word)
+      return list
+    })
+    sensesCache.set(word, request)
+    if (sensesCache.size > SENSES_CACHE_MAX) {
+      const oldest = sensesCache.keys().next().value
+      if (oldest !== undefined) sensesCache.delete(oldest)
+    }
+  }
+  return request.then((list) => [...list])
+}
+
+async function lookupSenses(word: string): Promise<OnlineSense[]> {
   const senses = await fetchSensesRaw(word)
 
   // Từ đang tra là DẠNG CHIA (paid, cocoons, landed…) -> Google thường thiếu

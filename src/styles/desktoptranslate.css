@@ -1,0 +1,728 @@
+/* =============================================================================
+   Popup dịch khi bôi chữ ở bất kỳ app nào (cửa sổ Electron riêng, trong suốt).
+   Mockup: EngMaster_Redesign/13-dich-nhanh
+   · Cửa sổ chỉ rộng hơn nút/thẻ một lề (.dt-root padding) — đổ bóng phải nằm gọn
+     trong lề đó, quá ra sẽ bị mép cửa sổ cắt cụt.
+   · Hiệu ứng xuất hiện không giữ trạng thái cuối (không fill forwards/both): máy
+     tắt hiệu ứng thì thẻ vẫn hiện ngay, không kẹt ở opacity 0.
+   ============================================================================= */
+
+body.popup-body {
+  min-width: 0; /* body mặc định min-width 320px — cửa sổ biểu tượng chỉ 44px */
+}
+
+.dt-root {
+  --dt-accent-border: color-mix(in srgb, var(--primary) 34%, transparent);
+  --dt-ok: #067647;
+  --dt-ok-soft: color-mix(in srgb, var(--success) 12%, transparent);
+  --dt-shadow: 0 4px 10px -2px rgba(16, 24, 40, 0.16), 0 1px 3px rgba(16, 24, 40, 0.1);
+  padding: 12px; /* = CARD_MARGIN bên electron/globalTranslate.ts */
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+[data-theme='dark'] .dt-root {
+  --dt-ok: #34d399;
+  --dt-shadow: 0 4px 10px -2px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.dt-root.is-icon {
+  padding: 6px; /* = ICON_MARGIN */
+}
+.dt-root .ico {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ------------------------------------------------------------ Biểu tượng */
+.dt-fab {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 4px rgba(16, 24, 40, 0.16);
+  color: var(--primary);
+  cursor: pointer;
+  animation: dt-fab-in 0.14s cubic-bezier(0.2, 0, 0.2, 1);
+}
+.dt-fab .ico {
+  width: 17px;
+  height: 17px;
+}
+.dt-fab:hover,
+.dt-fab.is-arming {
+  border-color: var(--dt-accent-border);
+}
+/* Vòng chạy 250ms khi rê chuột: báo trước sắp mở thẻ */
+.dt-arc {
+  position: absolute;
+  inset: -4px;
+  width: 40px;
+  height: 40px;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+.dt-arc circle {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 113;
+  stroke-dashoffset: 113;
+  opacity: 0;
+}
+.dt-fab.is-arming .dt-arc circle {
+  opacity: 1;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.25s linear;
+}
+@keyframes dt-fab-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+/* ------------------------------------------------------------ Thẻ */
+.dt-card {
+  width: 400px; /* = CARD_W */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--dt-shadow);
+  animation: dt-in 0.16s cubic-bezier(0.2, 0, 0.2, 1);
+}
+.dt-card.is-pinned {
+  border-color: var(--dt-accent-border);
+  box-shadow: var(--dt-shadow), 0 0 0 1px var(--dt-accent-border);
+}
+@keyframes dt-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.dt-ibtn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.dt-ibtn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.dt-ibtn:focus-visible,
+.dt-chip:focus-visible,
+.dt-pick:focus-visible,
+.dt-fab:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+.dt-ibtn[aria-pressed='true'],
+.dt-ibtn.is-on {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.dt-ibtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: transparent;
+}
+.dt-ibtn.sm {
+  width: 24px;
+  height: 24px;
+}
+.dt-ibtn.sm .ico {
+  width: 15px;
+  height: 15px;
+}
+
+/* ① Đầu thẻ — cũng là chỗ để kéo */
+.dt-head {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 11px 8px 10px 14px;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.dt-head:active {
+  cursor: grabbing;
+}
+.dt-head-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dt-head-actions {
+  display: flex;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+.dt-word {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 28px;
+}
+.dt-word strong {
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.022em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.dt-phon {
+  font-size: 13px;
+  color: var(--text-soft);
+}
+.dt-srctext {
+  margin: 2px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  cursor: pointer;
+  user-select: text;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.dt-srctext.is-open {
+  display: block;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.dt-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Hàng chip từ loại — lọc chung cho các khối */
+.dt-posbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.dt-chip {
+  height: 24px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dt-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.dt-chip b {
+  font-weight: 600;
+}
+.dt-chip.is-active {
+  background: var(--primary-soft);
+  border-color: var(--dt-accent-border);
+  color: var(--primary);
+}
+
+/* ② Các khối nguồn — phần duy nhất cuộn */
+.dt-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dt-src {
+  border-bottom: 1px solid var(--border);
+}
+.dt-src:last-child {
+  border-bottom: 0;
+}
+.dt-src-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 9px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.dt-src-head:hover {
+  background: var(--surface-2);
+}
+.dt-src-head:focus-visible {
+  outline: none;
+  box-shadow: inset var(--ring);
+}
+.dt-src.is-empty .dt-src-head {
+  color: var(--muted);
+}
+.dt-mark {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--surface-hover);
+  color: var(--text-soft);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.dt-tag {
+  padding: 0 6px;
+  line-height: 16px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.dt-state {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.dt-state.err {
+  color: var(--danger);
+}
+.dt-root .dt-chev {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  transition: transform 0.12s ease;
+}
+.dt-src[data-open='false'] .dt-chev {
+  transform: rotate(-90deg);
+}
+.dt-src-body {
+  padding: 0 14px 12px;
+  user-select: text;
+}
+
+.dt-pick {
+  display: block;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+.dt-pick:hover {
+  background: var(--surface-2);
+}
+.dt-pick.is-picked {
+  background: var(--primary-tint);
+  border-color: var(--dt-accent-border);
+}
+.dt-primary {
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+.dt-primary.long {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.6;
+}
+.dt-pos {
+  display: inline-block;
+  min-width: 30px;
+  margin-right: 8px;
+  padding: 0 5px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--text-soft);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  vertical-align: 1px;
+}
+.dt-grp {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 6px;
+}
+.dt-grp > .dt-pos {
+  flex: 0 0 auto;
+  margin-top: 4px;
+}
+.dt-senses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+.dt-pick.dt-sense {
+  width: auto;
+  margin: 0;
+  padding: 2px 7px;
+}
+.dt-grp-label {
+  display: flex;
+  align-items: center;
+  margin: 10px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.dt-src-body > div:first-child > .dt-grp-label {
+  margin-top: 2px;
+}
+.dt-usage {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 0 4px;
+  margin-top: 4px;
+}
+.dt-usage-no {
+  padding-top: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.dt-def-en {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+.dt-ex {
+  margin: 5px 0 2px;
+  padding: 1px 0 1px 10px;
+  border-left: 2px solid var(--border-strong);
+  font-size: 12.5px;
+}
+.dt-ex q {
+  color: var(--text-soft);
+  font-style: italic;
+  quotes: '“' '”';
+}
+.dt-ex span {
+  display: block;
+  color: var(--muted);
+}
+.dt-link {
+  margin-top: 8px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.dt-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dt-root .dt-link .ico {
+  width: 13px;
+  height: 13px;
+}
+.dt-note {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+.dt-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+/* Nghĩa từng từ: 2 cột cặp từ — nghĩa, đọc theo hàng đúng thứ tự trong câu */
+.dt-gloss {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 14px;
+  font-size: 13px;
+}
+.dt-gloss-item {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+.dt-gloss dt {
+  flex: 0 0 auto;
+  font-weight: 600;
+}
+.dt-gloss dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text-soft);
+}
+.dt-gloss dd.none {
+  color: var(--muted);
+}
+.dt-err {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-soft);
+}
+.dt-err > .ico {
+  color: var(--danger);
+}
+.dt-retry {
+  height: 26px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.dt-retry:hover {
+  background: var(--surface-2);
+}
+.dt-root .dt-retry .ico {
+  width: 13px;
+  height: 13px;
+}
+.dt-skel {
+  display: grid;
+  gap: 7px;
+  padding: 2px 0;
+}
+.dt-skel.short {
+  margin-top: 8px;
+}
+.dt-skel i {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface-hover) 50%, var(--surface-2) 100%);
+  background-size: 200% 100%;
+  animation: dt-shimmer 1.2s linear infinite;
+}
+.dt-skel i:nth-child(1) {
+  width: 62%;
+  height: 13px;
+}
+.dt-skel i:nth-child(2) {
+  width: 88%;
+}
+.dt-skel i:nth-child(3) {
+  width: 46%;
+}
+.dt-skel.short i:nth-child(1) {
+  width: 70%;
+  height: 10px;
+}
+.dt-skel.short i:nth-child(2) {
+  width: 40%;
+}
+@keyframes dt-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+.dt-spin {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.6px solid var(--border-strong);
+  border-top-color: var(--text-soft);
+  animation: dt-spin 0.7s linear infinite;
+}
+@keyframes dt-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ③ Chân thẻ — đứng yên, luôn thấy nút Lưu */
+.dt-foot {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 12px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.dt-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.dt-field > span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+.dt-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+}
+.dt-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: var(--ring);
+}
+.dt-input::placeholder {
+  color: var(--muted);
+}
+/* Cửa sổ thẻ chỉ rộng 424px nên dính luật chống tự phóng to của điện thoại
+   (styles.css: max-width 860px -> input/select 16px !important). Popup chỉ chạy
+   trên máy tính, không có chuyện phóng to khi chạm -> trả về cỡ chữ của thẻ.
+   Độ cụ thể phải cao hơn input:not(...)×3 của luật kia. */
+body.popup-body .dt-root input.dt-input {
+  font-size: 13.5px !important;
+}
+body.popup-body .dt-root select.dt-deck {
+  font-size: 12.5px !important;
+}
+.dt-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dt-deck {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.dt-deck:focus {
+  outline: none;
+  box-shadow: var(--ring);
+}
+.dt-deck:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.dt-save {
+  margin-left: auto;
+  min-width: 84px;
+  height: 30px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--primary);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dt-save:hover {
+  background: var(--primary-hover);
+}
+.dt-save:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.dt-save.is-saved,
+.dt-save.is-saved:hover {
+  background: var(--dt-ok-soft);
+  border-color: color-mix(in srgb, var(--success) 35%, transparent);
+  color: var(--dt-ok);
+  opacity: 1;
+}
+.dt-root .dt-save .ico {
+  width: 15px;
+  height: 15px;
+}
+
+/* Máy tắt hiệu ứng: vòng 250ms thay bằng viền nhấn, không chạy */
+@media (prefers-reduced-motion: reduce) {
+  .dt-fab,
+  .dt-card {
+    animation: none;
+  }
+  .dt-fab.is-arming .dt-arc circle {
+    transition: none;
+  }
+  .dt-skel i,
+  .dt-spin {
+    animation: none;
+  }
+}

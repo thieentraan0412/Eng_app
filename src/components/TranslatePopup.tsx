@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   translate,
-  translateOnline,
+  translateOnlineDetailed,
   translateSenses,
   groupSensesByPos,
   isSingleWord,
+  isAllProperNouns,
+  hasVietnameseMarks,
   type PosSenses,
 } from '../services/translation'
 import { shortPos } from '../services/enrich'
@@ -22,7 +24,9 @@ type View =
   | { kind: 'word'; word: string; phonetic?: string; pos?: string; vi: string } // từ điển offline
   | { kind: 'online'; text: string; vi: string } // dịch online
   | { kind: 'loading' }
-  | { kind: 'error' }
+  // Dịch vụ CÓ trả lời nhưng không ra nghĩa để lưu (gõ sai, tên riêng, viết tắt)
+  | { kind: 'note'; text: string }
+  | { kind: 'error' } // không dịch vụ nào trả lời -> đúng là mất mạng
   | null
 
 interface SaveEntry {
@@ -51,6 +55,7 @@ export default function TranslatePopup({ onSave }: Props) {
   // Vị trí top thực tế của popup (đo được sau khi render để lật lên/xuống)
   const popupRef = useRef<HTMLDivElement>(null)
   const [posTop, setPosTop] = useState(0)
+  const [attempt, setAttempt] = useState(0) // bấm "Thử lại" khi mất mạng
 
   // Kết quả dịch mới -> đổ vào ô nghĩa để người dùng chỉnh
   useEffect(() => {
@@ -124,6 +129,10 @@ export default function TranslatePopup({ onSave }: Props) {
       }
 
       if (!text || text.length > 200) return
+      // Popup chỉ dịch Anh -> Việt. Giao diện app toàn tiếng Việt: bôi trúng một
+      // nhãn / một nghĩa tiếng Việt (thường để sao chép) thì không bật popup —
+      // trước đây chỗ này luôn ra "Không dịch được (cần kết nối mạng)".
+      if (!/[A-Za-z]/.test(text) || hasVietnameseMarks(text)) return
       setSaved(false)
       setPopup({ x, top, bottom, text })
     }
@@ -160,14 +169,31 @@ export default function TranslatePopup({ onSave }: Props) {
     }
 
     setView({ kind: 'loading' })
-    translateOnline(text).then((vi) => {
-      if (cancelled) return
-      setView(vi ? { kind: 'online', text, vi } : { kind: 'error' })
-    })
+    // Bản có lý do: "không có nghĩa" và "giữ nguyên" là dịch vụ vẫn trả lời bình
+    // thường — đừng đổ cho mạng (xem TranslateOutcome).
+    translateOnlineDetailed(text)
+      .then((o) => {
+        if (cancelled) return
+        if (o.status === 'ok' && !o.unchanged) setView({ kind: 'online', text, vi: o.text })
+        else if (o.status === 'ok')
+          setView({
+            kind: 'note',
+            text: isAllProperNouns(text)
+              ? 'Đây là tên riêng hoặc viết tắt nên được giữ nguyên.'
+              : 'Đoạn này được giữ nguyên — thường là tên riêng, viết tắt hoặc chữ gõ sai.',
+          })
+        else if (o.status === 'no-meaning')
+          setView({
+            kind: 'note',
+            text: `Không tìm thấy nghĩa tiếng Việt của “${text}”. Có thể là chữ gõ sai, tên riêng hoặc viết tắt.`,
+          })
+        else setView({ kind: 'error' })
+      })
+      .catch(() => !cancelled && setView({ kind: 'error' }))
     return () => {
       cancelled = true
     }
-  }, [popup?.text])
+  }, [popup?.text, attempt])
 
   // Đặt popup dưới vùng chọn; nếu tràn đáy màn hình -> lật lên trên (đo chiều cao thật)
   useLayoutEffect(() => {
@@ -257,8 +283,17 @@ export default function TranslatePopup({ onSave }: Props) {
     >
       {view.kind === 'loading' && <div className="tp-vi tp-empty">Đang dịch…</div>}
 
+      {view.kind === 'note' && <div className="tp-vi tp-empty">{view.text}</div>}
+
       {view.kind === 'error' && (
-        <div className="tp-vi tp-empty">Không dịch được (cần kết nối mạng)</div>
+        <>
+          <div className="tp-vi tp-empty">
+            Không kết nối được dịch vụ dịch. Kiểm tra mạng rồi thử lại.
+          </div>
+          <button className="btn small full" onClick={() => setAttempt((n) => n + 1)}>
+            Thử lại
+          </button>
+        </>
       )}
 
       {view.kind === 'word' && (

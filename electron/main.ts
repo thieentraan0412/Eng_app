@@ -148,6 +148,7 @@ function setupGlobalTranslate() {
     getMainWindow: () => win,
     devUrl: VITE_DEV_SERVER_URL,
     fileBase: path.join(RENDERER_DIST, 'index.html'),
+    openQuickTranslate: openQuickTranslateWith,
   })
 }
 
@@ -285,6 +286,20 @@ async function toggleQuickTranslate() {
   const picked = await readForegroundSelection()
   if (picked) quickTranslateSeed = picked.slice(0, 1000)
 
+  if (!quickTranslateWin || quickTranslateWin.isDestroyed()) {
+    createQuickTranslateWindow()
+    return
+  }
+  quickTranslateWin.show()
+  quickTranslateWin.focus()
+  quickTranslateWin.webContents.send('quick-translate:focus', takeQuickTranslateSeed())
+}
+
+// Thẻ dịch khi bôi chữ bấm "Mở trong Dịch nhanh": mở cửa sổ Alt+X với sẵn chữ đó.
+// Khác toggleQuickTranslate: đã có chữ nên không đọc lại vùng chọn, và cửa sổ
+// đang hiện thì chỉ đổ chữ mới vào chứ không ẩn đi.
+function openQuickTranslateWith(text: string) {
+  quickTranslateSeed = text.slice(0, 1000)
   if (!quickTranslateWin || quickTranslateWin.isDestroyed()) {
     createQuickTranslateWindow()
     return

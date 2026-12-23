@@ -2011,37 +2011,11 @@ textarea::placeholder {
 }
 
 /* ---------- Popup dịch nhanh TOÀN MÀN HÌNH (cửa sổ riêng) ---------- */
-/* Cửa sổ popup trong suốt: chỉ hiện thẻ dịch, phần còn lại thấy xuyên qua */
+/* Cửa sổ popup trong suốt: chỉ hiện biểu tượng/thẻ dịch, phần còn lại thấy
+   xuyên qua. Giao diện thẻ ở styles/desktoptranslate.css. */
 .popup-body {
   background: transparent !important;
   overflow: hidden;
-}
-.translate-popup.desktop {
-  position: static;
-  transform: none;
-  margin: 6px;
-  animation: pop-desktop 0.12s ease;
-}
-@keyframes pop-desktop {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
-.tp-close {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 0.85rem;
-  line-height: 1;
-  padding: 2px;
-}
-.tp-close:hover {
-  color: var(--text);
 }
 
 /* ---------- Toast nhỏ (thông báo lưu từ) ---------- */

@@ -17,7 +17,12 @@ const log = (...a: unknown[]) => {
 //   2. Mô phỏng Ctrl+C để copy vùng chọn vào clipboard (SendKeys).
 //      Đặt "sentinel" trước để biết có copy được chữ hay không, rồi
 //      TRẢ LẠI clipboard cũ -> thao tác này vô hình với người dùng.
-//   3. Có chữ tiếng Anh => hiện popup (BrowserWindow riêng) ngay cạnh chuột.
+//   3. Có chữ tiếng Anh => hiện BIỂU TƯỢNG nhỏ cạnh điểm nhả chuột (cửa sổ
+//      riêng, không giành focus). Rê chuột/bấm vào biểu tượng thì renderer xin
+//      mở THẺ dịch nhiều nguồn (desktop-translate:expand).
+//   Thẻ đặt dưới vùng bôi, thiếu chỗ thì lật lên trên — không che chữ đang bôi.
+//   Ghim: bấm ra ngoài không đóng, bôi chữ mới thì thẻ cập nhật tại chỗ. Kéo đầu
+//   thẻ để dời chỗ (kéo là tự ghim).
 // ============================================================
 
 let hookStarted = false
@@ -29,13 +34,33 @@ export type DesktopTranslateScope = 'system' | 'app'
 let scope: DesktopTranslateScope = 'system'
 let popupWin: BrowserWindow | null = null
 let getMainWindow: () => BrowserWindow | null = () => null
+let openQuickTranslate: (text: string) => void = () => {}
 let rendererUrl: { devUrl?: string; fileBase?: string } = {}
 
-// Vị trí/nhấn chuột trái gần nhất (để tính drag)
+// Vị trí/nhấn chuột trái gần nhất (để tính drag). downX/downY theo toạ độ của
+// uiohook (chỉ dùng đo quãng kéo); downPoint là toạ độ DIP của Electron (dùng
+// để đặt cửa sổ).
 let downX = 0
 let downY = 0
+let downPoint = { x: 0, y: 0 }
+let downInPopup = false // nhấn chuột bắt đầu trong popup (kéo thẻ / bôi chữ trong thẻ)
 let lastTrigger = 0
 let currentText = '' // đoạn chữ đang hiển thị (để renderer popup hỏi lại khi vừa mount)
+
+// ---- Trạng thái popup ----
+// hidden: không hiện · icon: biểu tượng nhỏ chờ rê chuột · card: thẻ dịch đầy đủ
+export type PopupMode = 'hidden' | 'icon' | 'card'
+let mode: PopupMode = 'hidden'
+let pinned = false
+let hovered = false // con trỏ đang ở trên biểu tượng/thẻ
+let manualPos = false // người dùng đã kéo thẻ đi chỗ khác -> thôi tự đặt vị trí
+// Vùng bôi theo DIP: x/y = điểm nhả chuột; top/bottom = mép trên/dưới vùng chữ
+let anchor = { x: 0, y: 0, top: 0, bottom: 0 }
+let iconAt = { x: 0, y: 0 } // góc trái-trên của nút biểu tượng (DIP)
+let cardSide: 'below' | 'above' = 'below'
+let cardMaxH = 0
+let iconTimer: ReturnType<typeof setTimeout> | null = null
+let ignoreKeysUntil = 0 // bỏ qua phím do chính ta gửi (Ctrl+C mô phỏng)
 
 const SENTINEL = '\u0000ENGMASTER_SEL\u0000'
 const DRAG_THRESHOLD = 6 // px: kéo xa hơn mức này mới coi là bôi chọn
@@ -43,11 +68,26 @@ const TRIGGER_DEBOUNCE = 450 // ms: chống kích hoạt dồn dập
 const COPY_WAIT = 180 // ms: chờ app đích ghi clipboard sau Ctrl+C
 const RELEASE_WAIT = 60 // ms: chờ app đích nhận xong key-up của phím tắt
 
+// Kích thước (DIP). Cửa sổ rộng hơn nút/thẻ một lề để đổ bóng không bị cắt.
+const ICON_SIZE = 32
+const ICON_MARGIN = 6 // cửa sổ biểu tượng = 32 + 2×6 = 44
+const ICON_HIDE_MS = 4000 // biểu tượng tự ẩn nếu không đụng tới
+const CARD_W = 400
+const CARD_MARGIN = 12
+const CARD_MAX_H = 560
+// Đầu thẻ + hàng từ loại + chân thẻ đã ~190px -> dưới 280 thì phần nghĩa gần như
+// không còn chỗ. Hai phía đều chật thì thà đè nhẹ lên vùng bôi còn hơn.
+const CARD_MIN_H = 280
+const CARD_EXPECTED_H = 420 // chiều cao dự kiến để chọn phía đặt thẻ một lần
+const CARD_GAP = 10 // khoảng cách thẻ - vùng bôi
+const SCREEN_PAD = 8
+const LINE_HALF = 12 // nửa chiều cao dòng chữ quanh điểm con trỏ
+
 // uiohook nạp động (native) — nếu môi trường không hỗ trợ thì bỏ qua an toàn
 type UiohookMouseEvent = { x: number; y: number; button?: unknown; clicks?: number }
 type UiohookKeyEvent = { keycode: number }
 interface Uiohook {
-  on(ev: 'mousedown' | 'mouseup' | 'click', cb: (e: UiohookMouseEvent) => void): void
+  on(ev: 'mousedown' | 'mouseup' | 'click' | 'wheel', cb: (e: UiohookMouseEvent) => void): void
   on(ev: 'keydown', cb: (e: UiohookKeyEvent) => void): void
   start(): void
   stop(): void
@@ -118,6 +158,8 @@ function pointInPopup(): boolean {
 async function grabSelection(): Promise<string | null> {
   const prev = clipboard.readText()
   clipboard.writeText(SENTINEL)
+  // Hook bắt cả phím Ctrl+C do chính ta mô phỏng; đừng để nó ẩn biểu tượng vừa hiện
+  ignoreKeysUntil = Date.now() + COPY_WAIT + 400
   sendCopy()
   await wait(COPY_WAIT)
   const cur = clipboard.readText()
@@ -155,22 +197,30 @@ export async function readForegroundSelection(): Promise<string> {
   return (await grabSelection()) ?? ''
 }
 
-// Có "đáng dịch" không: chứa chữ cái Latinh, không quá dài
+// Có "đáng dịch" không: chứa chữ cái Latinh, không quá dài. Bôi chữ giờ chỉ hiện
+// biểu tượng (không tự bật thẻ) nên nhận cả đoạn dài như cửa sổ Dịch nhanh.
 function looksTranslatable(text: string): boolean {
-  return text.length > 0 && text.length <= 200 && /[A-Za-z]/.test(text)
+  return text.length > 0 && text.length <= 1000 && /[A-Za-z]/.test(text)
 }
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)))
+const workAreaAt = (p: { x: number; y: number }) =>
+  screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea
 
 function ensurePopup(): BrowserWindow {
   if (popupWin && !popupWin.isDestroyed()) return popupWin
 
   popupWin = new BrowserWindow({
-    width: 360,
-    height: 300,
+    width: ICON_SIZE + 2 * ICON_MARGIN,
+    height: ICON_SIZE + 2 * ICON_MARGIN,
     show: false,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
     resizable: false,
+    // Không dùng vùng kéo của hệ điều hành (-webkit-app-region): vùng đó làm thẻ
+    // báo "rời chuột" -> cửa sổ chuyển sang click-xuyên-qua và không kéo được nữa.
+    // Kéo do renderer báo nhịp, main dời cửa sổ theo con trỏ (desktop-translate:drag).
     movable: false,
     minimizable: false,
     maximizable: false,
@@ -195,9 +245,9 @@ function ensurePopup(): BrowserWindow {
   }
 
   // Mặc định để CLICK XUYÊN QUA: vùng trong suốt của popup không chặn thao tác
-  // với cửa sổ bên dưới. Chỉ khi con trỏ vào đúng thẻ dịch mới bật nhận chuột
-  // (renderer báo qua IPC 'desktop-translate:hover'). forward:true để vẫn nhận
-  // được sự kiện di chuột nhằm phát hiện hover.
+  // với cửa sổ bên dưới. Chỉ khi con trỏ vào đúng biểu tượng/thẻ mới bật nhận
+  // chuột (renderer báo qua IPC 'desktop-translate:hover'). forward:true để vẫn
+  // nhận được sự kiện di chuột nhằm phát hiện hover.
   popupWin.setIgnoreMouseEvents(true, { forward: true })
 
   // Chẩn đoán: bắt lỗi tải + log console của renderer popup
@@ -208,47 +258,151 @@ function ensurePopup(): BrowserWindow {
 
   popupWin.on('closed', () => {
     popupWin = null
+    mode = 'hidden'
+    pinned = false
   })
   return popupWin
 }
 
-function showPopupAt(x: number, y: number, text: string) {
-  const win = ensurePopup()
-  const disp = screen.getDisplayNearestPoint({ x, y })
-  const area = disp.workArea
-  // Đủ chỗ cho: chip từ loại + ô nghĩa nhiều dòng + chọn bộ từ + nút lưu
-  const w = 360
-  const h = 300
-  // Đặt ngay dưới con trỏ, kẹp trong màn hình
-  let px = Math.round(x - w / 2)
-  let py = Math.round(y + 18)
-  px = Math.max(area.x + 4, Math.min(px, area.x + area.width - w - 4))
-  py = Math.max(area.y + 4, Math.min(py, area.y + area.height - h - 4))
-  win.setBounds({ x: px, y: py, width: w, height: h })
+// Trạng thái gửi cho renderer popup (cũng là kết quả của desktop-translate:get)
+function popupState() {
+  return { text: currentText, mode, pinned, maxHeight: cardMaxH }
+}
 
-  currentText = text // để renderer hỏi lại khi vừa mount (tránh rớt tin lần đầu)
-  const send = () => win.webContents.send('desktop-translate:text', text)
-  if (win.webContents.isLoading()) {
-    win.webContents.once('did-finish-load', send)
-  } else {
-    send()
+function sendState() {
+  const win = popupWin
+  if (!win || win.isDestroyed()) return
+  const send = () => {
+    if (!win.isDestroyed()) win.webContents.send('desktop-translate:text', popupState())
   }
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send)
+  else send()
+}
+
+function clearIconTimer() {
+  if (iconTimer) clearTimeout(iconTimer)
+  iconTimer = null
+}
+
+// Biểu tượng tự ẩn nếu không ai đụng tới; đang rê chuột trên nó thì không đếm
+function armIconTimer() {
+  clearIconTimer()
+  iconTimer = setTimeout(() => {
+    if (mode === 'icon' && !hovered) hidePopup()
+  }, ICON_HIDE_MS)
+}
+
+// Bước 1: chỉ hiện biểu tượng nhỏ cạnh điểm nhả chuột (anchor phải đặt trước)
+function showIcon(text: string) {
+  const win = ensurePopup()
+  currentText = text // để renderer hỏi lại khi vừa mount (tránh rớt tin lần đầu)
+  mode = 'icon'
+  pinned = false
+  manualPos = false
+  hovered = false
+  const area = workAreaAt({ x: anchor.x, y: anchor.bottom })
+  // Lệch xuống-phải một chút để không che con trỏ và chữ vừa bôi
+  iconAt = {
+    x: clamp(anchor.x + 8, area.x + 2, area.x + area.width - ICON_SIZE - 2),
+    y: clamp(anchor.y + 10, area.y + 2, area.y + area.height - ICON_SIZE - 2),
+  }
+  const size = ICON_SIZE + 2 * ICON_MARGIN
+  win.setBounds({
+    x: Math.round(iconAt.x - ICON_MARGIN),
+    y: Math.round(iconAt.y - ICON_MARGIN),
+    width: size,
+    height: size,
+  })
+  sendState()
   // Mỗi lần hiện lại: đặt về click-xuyên-qua (phòng khi lần trước đang hover)
   win.setIgnoreMouseEvents(true, { forward: true })
   // showInactive: hiện lên nhưng KHÔNG cướp focus khỏi app người dùng đang đọc
   win.showInactive()
   win.setAlwaysOnTop(true, 'screen-saver')
-  log('sau show: visible=', win.isVisible(), 'bounds=', JSON.stringify(win.getBounds()))
+  armIconTimer()
+  log('hiện biểu tượng tại', JSON.stringify(iconAt))
+}
+
+let cardLeft = 0
+
+// Bước 2: biểu tượng -> thẻ. Chọn phía đặt thẻ MỘT LẦN theo chiều cao dự kiến
+// (không theo chiều cao lúc còn đang tải), rồi giới hạn chiều cao thẻ trong phần
+// trống của phía đó: thẻ giãn ra vẫn không bao giờ đè lên chữ đang bôi.
+function expandCard(): { maxHeight: number } | null {
+  const win = popupWin
+  if (!win || win.isDestroyed() || mode !== 'icon') return null
+  clearIconTimer()
+  mode = 'card'
+  manualPos = false
+  const area = workAreaAt({ x: anchor.x, y: anchor.bottom })
+  const below = area.y + area.height - SCREEN_PAD - (anchor.bottom + CARD_GAP)
+  const above = anchor.top - CARD_GAP - (area.y + SCREEN_PAD)
+  const cap = Math.min(CARD_MAX_H, area.height - 2 * SCREEN_PAD)
+  cardSide = below >= Math.min(CARD_EXPECTED_H, cap) ? 'below' : above > below ? 'above' : 'below'
+  cardMaxH = clamp(cardSide === 'below' ? below : above, Math.min(CARD_MIN_H, cap), cap)
+  // Mép trái thẻ gần thẳng hàng với biểu tượng, kẹp trong màn hình
+  cardLeft = Math.round(
+    clamp(
+      iconAt.x - 16,
+      area.x + SCREEN_PAD,
+      area.x + area.width - SCREEN_PAD - CARD_W,
+    ) - CARD_MARGIN,
+  )
+  placeCard(Math.min(cardMaxH, 260)) // chiều cao tạm — renderer đo xong sẽ báo lại
+  return { maxHeight: cardMaxH }
+}
+
+// Đặt cửa sổ thẻ theo chiều cao thật renderer đo được. Phía dưới: mép trên đứng
+// yên; phía trên: mép dưới đứng yên (thẻ giãn lên). Đã kéo tay: giữ nguyên chỗ.
+function placeCard(cardH: number) {
+  const win = popupWin
+  if (!win || win.isDestroyed() || mode !== 'card') return
+  const h = Math.max(40, Math.round(cardH))
+  const height = h + 2 * CARD_MARGIN
+  if (manualPos) {
+    const b = win.getBounds()
+    win.setBounds({ x: b.x, y: b.y, width: CARD_W + 2 * CARD_MARGIN, height })
+    return
+  }
+  const area = workAreaAt({ x: anchor.x, y: anchor.bottom })
+  const top = cardSide === 'below' ? anchor.bottom + CARD_GAP : anchor.top - CARD_GAP - h
+  const y = clamp(top, area.y + SCREEN_PAD, area.y + area.height - SCREEN_PAD - h)
+  win.setBounds({
+    x: cardLeft,
+    y: Math.round(y) - CARD_MARGIN,
+    width: CARD_W + 2 * CARD_MARGIN,
+    height,
+  })
 }
 
 // Trả về true nếu popup đang hiện và vừa được ẩn
 function hidePopup(): boolean {
-  if (!popupWin || popupWin.isDestroyed() || !popupWin.isVisible()) return false
-  popupWin.hide()
-  return true
+  clearIconTimer()
+  const wasVisible = !!popupWin && !popupWin.isDestroyed() && popupWin.isVisible()
+  const wasActive = mode !== 'hidden'
+  mode = 'hidden'
+  pinned = false
+  manualPos = false
+  hovered = false
+  if (wasVisible) popupWin!.hide()
+  if (wasActive) sendState() // renderer dừng đọc, bỏ thẻ cũ
+  return wasVisible
 }
 
-async function handleSelectionGesture(src: string) {
+// Có chữ mới để dịch. Thẻ đang ghim: cập nhật tại chỗ, không qua biểu tượng và
+// không dời thẻ. Còn lại: hiện biểu tượng cạnh vùng bôi.
+function presentText(text: string, nextAnchor: typeof anchor) {
+  if (mode === 'card' && pinned && popupWin && !popupWin.isDestroyed() && popupWin.isVisible()) {
+    currentText = text
+    sendState()
+    log('thẻ đang ghim -> cập nhật tại chỗ:', text)
+    return
+  }
+  anchor = nextAnchor
+  showIcon(text)
+}
+
+async function handleSelectionGesture(src: 'drag' | 'multiclick') {
   if (!enabled) return
   const now = Date.now()
   if (now - lastTrigger < TRIGGER_DEBOUNCE) return
@@ -263,14 +417,16 @@ async function handleSelectionGesture(src: string) {
     }
 
     log('cử chỉ chọn (', src, ') -> thử lấy vùng chọn')
-    const p = screen.getCursorScreenPoint()
+    const up = screen.getCursorScreenPoint()
     const text = await grabSelection()
-    if (text && looksTranslatable(text)) {
-      log('hiện popup:', text)
-      showPopupAt(p.x, p.y, text)
-    } else {
+    if (!text || !looksTranslatable(text)) {
       log('không có chữ để dịch')
+      return
     }
+    // Vùng bôi: kéo thì trải từ điểm nhấn tới điểm nhả; nhấp đúp/ba thì quanh con trỏ
+    const top = src === 'drag' ? Math.min(downPoint.y, up.y) : up.y
+    const bottom = src === 'drag' ? Math.max(downPoint.y, up.y) : up.y
+    presentText(text, { x: up.x, y: up.y, top: top - LINE_HALF, bottom: bottom + LINE_HALF })
   } catch (err) {
     console.error('[globalTranslate] lỗi khi xử lý cử chỉ chọn:', err)
   }
@@ -302,25 +458,45 @@ function attachListeners(hook: Uiohook) {
     if (e.button === 1) {
       downX = e.x
       downY = e.y
+      downPoint = screen.getCursorScreenPoint()
     }
-    // Nhấn ra ngoài popup -> đóng popup (không đóng nếu nhấn vào chính popup)
-    if (!pointInPopup()) hidePopup()
+    // Nhấn trong popup (bấm nút, kéo thẻ, bôi chữ trong thẻ) -> không phải cử chỉ
+    // bôi chữ ở app khác, và cũng không đóng popup.
+    downInPopup = pointInPopup()
+    if (downInPopup) return
+    // Nhấn ra ngoài: ẩn biểu tượng; thẻ chưa ghim thì đóng, đã ghim thì giữ lại
+    if (mode === 'icon' || (mode === 'card' && !pinned)) hidePopup()
   })
 
   hook.on('mouseup', (e) => {
-    if (e.button !== 1) return
+    if (e.button !== 1 || downInPopup) return
     const dist = Math.hypot(e.x - downX, e.y - downY)
     log('mouseup dist=', Math.round(dist), 'clicks=', e.clicks)
     if (dist >= DRAG_THRESHOLD) void handleSelectionGesture('drag') // kéo bôi chọn
   })
 
   hook.on('click', (e) => {
+    if (downInPopup) return
     // Nhấp đúp/ba: chọn từ / cả đoạn
     if ((e.clicks ?? 1) >= 2) void handleSelectionGesture('multiclick')
   })
 
   hook.on('keydown', (e) => {
-    if (e.keycode === 1) hidePopup() // Esc
+    // Phím Ctrl+C do chính ta mô phỏng để lấy vùng chọn -> bỏ qua
+    if (Date.now() < ignoreKeysUntil) return
+    if (e.keycode === 1) {
+      // Esc ở app khác: thẻ đang ghim thì giữ (chỉ đóng bằng nút Đóng / Esc trong thẻ)
+      if (mode === 'card' && pinned) return
+      hidePopup()
+      return
+    }
+    // Gõ phím tiếp ở app khác -> người dùng không định dịch, ẩn biểu tượng
+    if (mode === 'icon') hidePopup()
+  })
+
+  // Cuộn trang -> chữ vừa bôi đã trôi đi, biểu tượng đứng lại vô nghĩa
+  hook.on('wheel', () => {
+    if (mode === 'icon') hidePopup()
   })
 }
 
@@ -340,19 +516,26 @@ export function initGlobalTranslate(opts: {
   getMainWindow: () => BrowserWindow | null
   devUrl?: string
   fileBase?: string
+  // Mở cửa sổ Dịch nhanh (Alt+X) với sẵn chữ — nút "Mở trong Dịch nhanh" của thẻ
+  openQuickTranslate?: (text: string) => void
 }) {
   getMainWindow = opts.getMainWindow
   rendererUrl = { devUrl: opts.devUrl, fileBase: opts.fileBase }
+  if (opts.openQuickTranslate) openQuickTranslate = opts.openQuickTranslate
 
-  // Quay lại cửa sổ chính -> ẩn popup ngay (tránh popup còn đè lên, chặn thao tác)
+  // Quay lại cửa sổ chính -> ẩn popup ngay (tránh popup còn đè lên, chặn thao
+  // tác). Thẻ đang ghim thì giữ: ghim nghĩa là muốn nó ở lại.
   const mw = getMainWindow()
-  mw?.on('focus', () => hidePopup())
+  mw?.on('focus', () => {
+    if (!(mode === 'card' && pinned)) hidePopup()
+  })
 
   // Renderer bật/tắt tính năng (đồng bộ từ trang Cài đặt)
   ipcMain.handle('desktop-translate:set', (_e, on: boolean) => setDesktopTranslateEnabled(on))
   ipcMain.handle('desktop-translate:scope', (_e, s: unknown) => setDesktopTranslateScope(s))
 
-  // Popup gửi "Lưu vào bộ từ" -> chuyển cho cửa sổ chính (đã đăng nhập) xử lý
+  // Popup gửi "Lưu vào bộ từ" -> chuyển cho cửa sổ chính (đã đăng nhập) xử lý.
+  // Thẻ vẫn mở để hiện "Đã lưu"; người dùng tự đóng hoặc bấm ra ngoài.
   ipcMain.handle('desktop-translate:save', (_e, payload) => {
     const win = getMainWindow()
     if (win && !win.isDestroyed()) {
@@ -360,36 +543,113 @@ export function initGlobalTranslate(opts: {
       win.webContents.send('vocab:quick-save', payload)
       if (win.isMinimized()) win.restore()
     }
-    hidePopup()
     return true
   })
 
-  // Trả về popup CÓ đang mở không (thẻ Nhắc chép câu dùng để biết Esc nên đóng
-  // popup hay đóng thẻ)
-  ipcMain.handle('desktop-translate:close', () => hidePopup())
+  // Đóng popup; trả về true nếu popup đang mở và vừa được đóng. force = lệnh từ
+  // chính thẻ (nút Đóng, Esc trong thẻ). Không force (thẻ Nhắc chép câu nhấn ra
+  // ngoài / Esc) thì thẻ đang ghim được giữ lại -> trả false.
+  ipcMain.handle('desktop-translate:close', (_e, force?: unknown) => {
+    if (force !== true && mode === 'card' && pinned) return false
+    return hidePopup()
+  })
 
-  // Cửa sổ riêng của EngMaster (thẻ "Nhắc chép câu") báo chữ vừa bôi -> hiện popup
-  // dịch ngay tại con trỏ. Cửa sổ đó không có popup bôi chữ như cửa sổ chính, nên
-  // ở phạm vi "chỉ trong EngMaster" (hook chuột tắt) trước đây bôi chữ không dịch.
+  // Cửa sổ riêng của EngMaster (thẻ "Nhắc chép câu") báo chữ vừa bôi -> hiện biểu
+  // tượng dịch ngay tại con trỏ. Cửa sổ đó không có popup bôi chữ như cửa sổ chính,
+  // nên ở phạm vi "chỉ trong EngMaster" (hook chuột tắt) trước đây bôi chữ không dịch.
   // Hook đang chạy thì chính nó đã bắt cú bôi này — nhận thêm ở đây là hiện hai lần.
   ipcMain.handle('desktop-translate:show-text', (_e, text: unknown) => {
     if (!enabled || hookStarted || typeof text !== 'string') return false
     const t = text.trim()
     if (!looksTranslatable(t)) return false
     const p = screen.getCursorScreenPoint()
-    log('hiện popup (bôi chữ trong cửa sổ EngMaster):', t)
-    showPopupAt(p.x, p.y, t)
+    log('hiện biểu tượng (bôi chữ trong cửa sổ EngMaster):', t)
+    presentText(t, { x: p.x, y: p.y, top: p.y - LINE_HALF, bottom: p.y + LINE_HALF })
     return true
   })
 
-  // Renderer popup vừa mount -> hỏi lại đoạn chữ hiện tại (chống rớt tin lần đầu)
-  ipcMain.handle('desktop-translate:get', () => currentText)
+  // Renderer popup vừa mount -> hỏi lại trạng thái hiện tại (chống rớt tin lần đầu)
+  ipcMain.handle('desktop-translate:get', () => popupState())
 
-  // Con trỏ vào/ra thẻ dịch -> bật/tắt nhận chuột cho popup (vùng ngoài luôn xuyên qua)
+  // Con trỏ vào/ra biểu tượng/thẻ -> bật/tắt nhận chuột cho popup (vùng ngoài
+  // luôn xuyên qua). Đang rê trên biểu tượng thì dừng đếm giờ tự ẩn.
   ipcMain.handle('desktop-translate:hover', (_e, interactive: boolean) => {
+    hovered = !!interactive
     if (popupWin && !popupWin.isDestroyed()) {
       popupWin.setIgnoreMouseEvents(!interactive, { forward: true })
     }
+    if (mode === 'icon') {
+      if (hovered) clearIconTimer()
+      else armIconTimer()
+    }
+    return true
+  })
+
+  // Biểu tượng được rê đủ lâu / được bấm -> mở thẻ. Trả về chiều cao tối đa của thẻ.
+  ipcMain.handle('desktop-translate:expand', () => expandCard())
+
+  // Renderer đo được chiều cao thật của thẻ -> đặt lại cửa sổ cho vừa
+  ipcMain.handle('desktop-translate:resize', (_e, h: unknown) => {
+    if (typeof h === 'number' && Number.isFinite(h)) placeCard(Math.min(h, cardMaxH || h))
+    return true
+  })
+
+  ipcMain.handle('desktop-translate:pin', (_e, on: unknown) => {
+    pinned = mode === 'card' && on === true
+    return pinned
+  })
+
+  // Kéo thẻ bằng phần đầu thẻ: renderer báo start / move / end, main dời cửa sổ
+  // theo vị trí con trỏ thật (DIP). Kéo quá 4px thì thôi tự đặt vị trí và tự ghim —
+  // kéo đi tức là muốn giữ thẻ lại.
+  let dragFrom: { mx: number; my: number; wx: number; wy: number } | null = null
+  ipcMain.on('desktop-translate:drag', (_e, phase: unknown) => {
+    const win = popupWin
+    if (!win || win.isDestroyed() || mode !== 'card') return
+    const cur = screen.getCursorScreenPoint()
+    if (phase === 'start') {
+      const b = win.getBounds()
+      dragFrom = { mx: cur.x, my: cur.y, wx: b.x, wy: b.y }
+      return
+    }
+    if (!dragFrom) return
+    if (phase === 'move') {
+      const dx = cur.x - dragFrom.mx
+      const dy = cur.y - dragFrom.my
+      if (!manualPos && Math.hypot(dx, dy) < 4) return
+      if (!manualPos) {
+        manualPos = true
+        if (!pinned) {
+          pinned = true
+          win.webContents.send('desktop-translate:pinned', true)
+        }
+      }
+      const b = win.getBounds()
+      win.setBounds({ x: dragFrom.wx + dx, y: dragFrom.wy + dy, width: b.width, height: b.height })
+      return
+    }
+    // end: thẻ ở chỗ mới -> chiều cao tối đa = phần màn hình còn lại dưới mép trên thẻ
+    dragFrom = null
+    if (!manualPos) return
+    const b = win.getBounds()
+    const area = screen.getDisplayMatching(b).workArea
+    cardMaxH = clamp(area.y + area.height - SCREEN_PAD - (b.y + CARD_MARGIN), CARD_MIN_H, CARD_MAX_H)
+    win.webContents.send('desktop-translate:layout', { maxHeight: cardMaxH })
+  })
+
+  // Sao chép bằng clipboard của main: cửa sổ popup hiện kiểu không giành focus nên
+  // navigator.clipboard trong renderer có thể bị từ chối.
+  ipcMain.handle('desktop-translate:copy', (_e, text: unknown) => {
+    if (typeof text !== 'string' || !text) return false
+    clipboard.writeText(text)
+    return true
+  })
+
+  // "Mở trong Dịch nhanh": đóng thẻ, mở cửa sổ Alt+X với sẵn chữ đang dịch
+  ipcMain.handle('desktop-translate:open-full', (_e, text: unknown) => {
+    const t = typeof text === 'string' ? text.trim().slice(0, 1000) : ''
+    hidePopup()
+    if (t) openQuickTranslate(t)
     return true
   })
 }
