@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dịch nhanh khi bôi chữ · Đề xuất layout · EngMaster</title>
+<link rel="stylesheet" href="style.css">
+<!--
+  DỊCH NHANH KHI BÔI CHỮ (toàn máy) — ĐỀ XUẤT LAYOUT MỚI
+  Bôi/tô chữ ở bất kỳ app nào (trình duyệt, Word, PDF…) → hiện BIỂU TƯỢNG nhỏ cạnh con trỏ →
+  rê chuột 250ms hoặc bấm → mở THẺ NHIỀU NGUỒN:
+    · Đầu thẻ: từ + phiên âm + Nghe (câu dài: 3 dòng, bấm xem hết) · Ghim · Mở trong Dịch nhanh · Đóng
+    · Hàng chip từ loại lọc chung cho các khối nguồn
+    · Khối nguồn gập/mở được, trạng thái riêng từng khối:
+        Từ đơn  — Từ điển EngMaster (offline) · Google Dịch · Anh–Anh & ví dụ
+        Câu/cụm — Google Dịch · Nghĩa từng từ (offline)
+    · Chân thẻ đứng yên: Nghĩa lưu (bấm nghĩa bất kỳ để đổ vào, sửa được) · bộ từ · Sao chép · Lưu
+  Thẻ ưu tiên nằm DƯỚI vùng bôi, thiếu chỗ thì lật LÊN TRÊN — không bao giờ che chữ đang bôi.
+  Ghim: bấm ra ngoài không đóng, bôi chữ mới thì thẻ cập nhật tại chỗ. Kéo đầu thẻ để dời (kéo = tự ghim).
+  Dữ liệu trong trang là MẪU CỨNG, không gọi dịch vụ dịch thật.
+  Tham số: ?state=icon|word|sentence|loading|offline|pinned  ?theme=dark
+-->
+<style>
+  body.dt-page{background:var(--bg);color:var(--text);min-height:100vh}
+
+  /* ---------------------------------------------------------- Khung trang */
+  .pg-top{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:10px;height:52px;padding:0 20px;
+    background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
+  .pg-back{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--text-2);text-decoration:none;
+    padding:6px 8px;border-radius:var(--r-sm)}
+  .pg-back:hover{background:var(--surface-2);color:var(--text)}
+  .pg-back .ico{width:15px;height:15px}
+  .pg-top .sep{width:1px;height:18px;background:var(--border)}
+  .pg-top .ttl{font-size:13px;font-weight:600}
+  .pg-top .spacer{flex:1}
+
+  .pg{max-width:1120px;margin:0 auto;padding:30px 28px 80px}
+  .pg-hero{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:28px;align-items:end;margin-bottom:22px}
+  .pg-hero h1{margin:6px 0 10px}
+  .pg-hero p{margin:0;color:var(--text-2);font-size:14.5px;line-height:1.65;max-width:620px}
+  .chg{display:grid;gap:8px}
+  .chg div{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--border);
+    border-radius:var(--r-md);background:var(--surface);font-size:13px;line-height:1.5;color:var(--text-2)}
+  .chg b{display:block;color:var(--text);font-weight:600;font-size:13.5px}
+  .chg .ico{width:17px;height:17px;margin-top:1px;color:var(--text-3)}
+
+  .sec{margin-top:44px}
+  .sec-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .sec-h h2{margin:0}
+  .sec-h p{margin:0;color:var(--text-3);font-size:13.5px}
+
+  /* -------------------------------------------------------- Sân demo */
+  .demo-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  .demo-bar .hint{font-size:13px;color:var(--text-2);display:flex;gap:7px;align-items:center}
+  .demo-bar .hint .ico{width:16px;height:16px;color:var(--text-3)}
+  .presets{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto;padding:3px;border:1px solid var(--border);
+    border-radius:var(--r-md);background:var(--surface-2)}
+  .presets button{height:28px;padding:0 10px;border:0;border-radius:var(--r-xs);background:transparent;
+    font:inherit;font-size:12.5px;color:var(--text-2);cursor:pointer}
+  .presets button:hover{color:var(--text)}
+  .presets button.is-active{background:var(--surface);color:var(--text);font-weight:600;box-shadow:var(--sh-xs)}
+
+  .stage{position:relative;height:780px;border-radius:var(--r-lg);border:1px solid var(--border);overflow:hidden;
+    background:linear-gradient(160deg,#dde3ec 0%,#c9d2df 100%)}
+  [data-theme="dark"] .stage{background:linear-gradient(160deg,#1b1e27 0%,#0f1116 100%)}
+  /* "App khác" (trình đọc PDF chung chung) — màu cố định, KHÔNG theo chủ đề EngMaster */
+  .fw{position:absolute;inset:22px;display:flex;flex-direction:column;overflow:hidden;border-radius:8px;
+    background:#f3f3f3;box-shadow:0 12px 32px rgba(0,0,0,.2);color:#1b1b1b;
+    font-family:"Segoe UI",system-ui,-apple-system,sans-serif}
+  .fw-title{height:32px;flex:0 0 auto;display:flex;align-items:center;gap:8px;padding-left:12px;font-size:12px;
+    background:#fbfbfb;border-bottom:1px solid #e4e4e4;color:#333}
+  .fw-title .doc-ico{width:14px;height:14px;border-radius:3px;background:#d9463b}
+  .fw-ctrls{margin-left:auto;display:flex}
+  .fw-ctrls i{width:44px;height:32px;display:grid;place-items:center}
+  .fw-ctrls i::before{content:"";width:10px;height:10px}
+  .fw-ctrls i:nth-child(1)::before{height:0;border-top:1px solid #444}
+  .fw-ctrls i:nth-child(2)::before{border:1px solid #444}
+  .fw-ctrls i:nth-child(3)::before{background:linear-gradient(45deg,transparent 46%,#444 46%,#444 54%,transparent 54%),
+    linear-gradient(-45deg,transparent 46%,#444 46%,#444 54%,transparent 54%)}
+  .fw-tool{height:36px;flex:0 0 auto;display:flex;align-items:center;gap:16px;padding:0 14px;font-size:12px;
+    color:#555;background:#f6f6f6;border-bottom:1px solid #e4e4e4}
+  .fw-tool .pill{padding:3px 8px;border:1px solid #dcdcdc;border-radius:4px;background:#fff}
+  .fw-doc{flex:1 1 auto;min-height:0;overflow:hidden;background:#e7e7ea;display:flex;justify-content:center;padding:20px 0}
+  .paper{width:min(660px,92%);background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.14);padding:34px 50px;
+    font-family:Georgia,"Times New Roman",serif;font-size:16.5px;line-height:1.78;color:#222;overflow:hidden}
+  .paper h3{font-size:22px;line-height:1.3;margin:0 0 4px;font-weight:700;letter-spacing:-.01em}
+  .paper .by{font:12px "Segoe UI",system-ui,sans-serif;color:#777;margin-bottom:16px}
+  .paper p{margin:0 0 14px}
+  .paper ::selection{background:#b9d5ff}
+  .paper .try{text-decoration:underline dotted #8b90c4;text-decoration-thickness:1.5px;text-underline-offset:4px}
+
+  .stage-toast{position:absolute;left:50%;bottom:16px;z-index:40;transform:translateX(-50%);display:flex;gap:8px;align-items:center;
+    padding:9px 14px;font-size:13px;background:var(--surface);color:var(--text);border:1px solid var(--border-2);
+    border-radius:var(--r-md);box-shadow:var(--sh-lg);animation:dt-in .16s cubic-bezier(.2,0,.2,1)}
+  .stage-toast .ico{width:16px;height:16px;color:var(--ok)}
+  .stage-toast[hidden]{display:none}
+
+  /* ======================================================================
+     BIỂU TƯỢNG (bôi chữ xong chỉ hiện nút này)
+     ====================================================================== */
+  .dt-fab{position:absolute;z-index:30;width:32px;height:32px;padding:0;border-radius:50%;display:grid;place-items:center;
+    background:var(--surface);border:1px solid var(--border-2);box-shadow:var(--sh-md);color:var(--accent-text);
+    cursor:pointer;animation:dt-fab-in .14s cubic-bezier(.2,0,.2,1)}
+  .dt-fab .ico{width:17px;height:17px;stroke-width:1.7}
+  .dt-fab:hover,.dt-fab.is-arming{border-color:var(--accent-border)}
+  .dt-fab:focus-visible{outline:none;box-shadow:var(--sh-md),var(--sh-focus)}
+  .dt-fab .dt-ring{position:absolute;inset:-4px;width:40px;height:40px;transform:rotate(-90deg);pointer-events:none}
+  .dt-fab .dt-ring circle{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;
+    stroke-dasharray:113;stroke-dashoffset:113;opacity:0}
+  .dt-fab.is-arming .dt-ring circle{opacity:1;stroke-dashoffset:0;transition:stroke-dashoffset .25s linear}
+  .dt-fab.is-static{position:relative}
+  @keyframes dt-fab-in{from{opacity:0;transform:scale(.8)}}
+
+  /* ======================================================================
+     THẺ NHIỀU NGUỒN
+     ====================================================================== */
+  .dt-card{position:absolute;z-index:31;width:400px;max-width:calc(100% - 16px);max-height:560px;display:flex;flex-direction:column;
+    background:var(--surface);color:var(--text);border:1px solid var(--border-2);border-radius:var(--r-lg);
+    box-shadow:var(--sh-lg);overflow:hidden;font-size:13.5px;line-height:1.5;
+    animation:dt-in .16s cubic-bezier(.2,0,.2,1)}
+  .dt-card.is-static{position:relative;max-width:100%}
+  .dt-card.is-pinned{border-color:var(--accent-border);box-shadow:var(--sh-lg),0 0 0 1px var(--accent-border)}
+  .dt-card[hidden]{display:none}
+  @keyframes dt-in{from{opacity:0;transform:translateY(-4px)}}
+
+  /* ① Đầu thẻ — cũng là chỗ để kéo */
+  .dt-head{flex:0 0 auto;display:flex;gap:8px;align-items:flex-start;padding:11px 8px 10px 14px;
+    border-bottom:1px solid var(--border);cursor:grab;user-select:none}
+  .dt-card.is-dragging .dt-head{cursor:grabbing}
+  .dt-head-main{flex:1 1 auto;min-width:0}
+  .dt-word{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:28px}
+  .dt-word strong{font-size:18px;font-weight:650;letter-spacing:-.022em;line-height:1.2}
+  .dt-phon{font-size:13px;color:var(--text-3);letter-spacing:.01em}
+  .dt-srctext{margin:2px 0 0;font-size:14px;line-height:1.55;color:var(--text);cursor:pointer;
+    display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .dt-srctext.is-open{display:block}
+  .dt-meta{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:12px;color:var(--text-3)}
+  .dt-meta .more{color:var(--text-3);text-decoration:underline;text-underline-offset:2px;cursor:pointer;background:none;border:0;padding:0;font:inherit}
+  .dt-head-actions{display:flex;gap:2px;flex:0 0 auto}
+  .dt-ibtn{width:28px;height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:var(--r-xs);
+    background:transparent;color:var(--text-3);cursor:pointer;flex:0 0 auto}
+  .dt-ibtn:hover{background:var(--surface-2);color:var(--text)}
+  .dt-ibtn:focus-visible{outline:none;box-shadow:var(--sh-focus)}
+  .dt-ibtn[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-text)}
+  .dt-ibtn .ico{width:16px;height:16px}
+  .dt-ibtn.sm{width:24px;height:24px}
+  .dt-ibtn.sm .ico{width:15px;height:15px}
+
+  /* Hàng chip từ loại — lọc chung cho các khối nguồn */
+  .dt-posbar{flex:0 0 auto;display:flex;gap:5px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--border)}
+  .dt-chip{height:24px;padding:0 9px;border-radius:var(--r-full);border:1px solid var(--border);background:var(--surface);
+    font:inherit;font-size:12px;color:var(--text-2);cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+  .dt-chip:hover{border-color:var(--border-2);color:var(--text)}
+  .dt-chip b{font-weight:600}
+  .dt-chip.is-active{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent-text)}
+
+  /* ② Các khối nguồn — phần duy nhất cuộn */
+  .dt-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+  .dt-src{border-bottom:1px solid var(--border)}
+  .dt-src:last-child{border-bottom:0}
+  .dt-src-head{width:100%;display:flex;align-items:center;gap:8px;padding:9px 10px 9px 14px;border:0;background:transparent;
+    font:inherit;font-size:12.5px;font-weight:600;color:var(--text-2);cursor:pointer;text-align:left}
+  .dt-src-head:hover{background:var(--surface-2)}
+  .dt-src-head:focus-visible{outline:none;box-shadow:inset var(--sh-focus)}
+  .dt-mark{width:18px;height:18px;flex:0 0 auto;border-radius:5px;display:grid;place-items:center;font-size:10.5px;font-weight:700;
+    background:var(--surface-3);color:var(--text-2);letter-spacing:0}
+  .dt-tag{font-size:10.5px;font-weight:500;padding:0 6px;line-height:16px;border-radius:var(--r-full);border:1px solid var(--border);color:var(--text-3)}
+  .dt-state{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-weight:500;font-size:12px;color:var(--text-3);
+    font-variant-numeric:tabular-nums}
+  .dt-state.err{color:var(--err)}
+  .dt-chev{width:15px;height:15px;color:var(--text-4);transition:transform var(--t-fast)}
+  .dt-src[data-open="false"] .dt-chev{transform:rotate(-90deg)}
+  .dt-src[data-open="false"] .dt-src-body{display:none}
+  .dt-src.is-empty .dt-src-head{color:var(--text-4)}
+  .dt-src-body{padding:0 14px 12px}
+
+  .dt-pick{display:block;width:calc(100% + 16px);margin:0 -8px;padding:4px 8px;border:1px solid transparent;border-radius:var(--r-sm);
+    background:transparent;font:inherit;color:var(--text);text-align:left;cursor:pointer;line-height:1.5}
+  .dt-pick:hover{background:var(--surface-2)}
+  .dt-pick:focus-visible{outline:none;box-shadow:var(--sh-focus)}
+  .dt-pick.is-picked{background:var(--accent-soft);border-color:var(--accent-border)}
+  .dt-primary{font-size:16.5px;font-weight:600;letter-spacing:-.012em}
+  .dt-primary.long{font-size:15px;font-weight:500;letter-spacing:0;line-height:1.6}
+  .dt-pos{display:inline-block;min-width:30px;margin-right:8px;padding:0 5px;text-align:center;font-size:11px;font-weight:600;line-height:18px;
+    color:var(--text-3);background:var(--surface-2);border:1px solid var(--border);border-radius:5px;vertical-align:1px}
+  .dt-grp{display:flex;align-items:flex-start;gap:0;margin-top:6px}
+  .dt-grp .dt-pos{margin-top:4px;flex:0 0 auto}
+  .dt-senses{display:flex;flex-wrap:wrap;gap:2px 2px;min-width:0}
+  .dt-sense{width:auto;margin:0;padding:2px 7px;display:inline-block}
+  .dt-grp-label{display:flex;align-items:center;gap:0;margin:10px 0 2px;font-size:12px;font-weight:600;color:var(--text-2)}
+  .dt-grp-label:first-child{margin-top:2px}
+  .dt-usage{display:grid;grid-template-columns:18px minmax(0,1fr);gap:0 4px;margin-top:4px}
+  .dt-usage-no{font-size:11.5px;color:var(--text-4);padding-top:5px;font-variant-numeric:tabular-nums}
+  .dt-def-en{margin:0 0 0 0;padding:0 0 0 0;font-size:12.5px;color:var(--text-3)}
+  .dt-ex{margin:5px 0 2px;padding:1px 0 1px 10px;border-left:2px solid var(--border-2);font-size:12.5px}
+  .dt-ex q{color:var(--text-2);font-style:italic;quotes:"“" "”"}
+  .dt-ex span{display:block;color:var(--text-3)}
+  .dt-link{margin-top:8px;padding:0;border:0;background:none;font:inherit;font-size:12.5px;color:var(--accent-text);cursor:pointer;
+    display:inline-flex;align-items:center;gap:5px}
+  .dt-link .ico{width:13px;height:13px}
+  .dt-link:hover{text-decoration:underline;text-underline-offset:2px}
+  .dt-note{margin:6px 0 0;font-size:12.5px;color:var(--text-3)}
+  .dt-gloss{display:grid;grid-template-columns:repeat(2,max-content minmax(0,1fr));gap:3px 10px;margin:0;font-size:13px}
+  .dt-gloss dt{font-weight:600;color:var(--text)}
+  .dt-gloss dd{margin:0;color:var(--text-2)}
+  .dt-gloss dd.none{color:var(--text-4)}
+  .dt-err{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--text-2)}
+  .dt-err .ico{width:16px;height:16px;color:var(--err)}
+  .dt-empty{margin:0;font-size:12.5px;color:var(--text-4)}
+  .dt-skel{display:grid;gap:7px;padding:2px 0 2px}
+  .dt-skel i{display:block;height:10px;border-radius:5px;
+    background:linear-gradient(90deg,var(--surface-2) 0%,var(--surface-3) 50%,var(--surface-2) 100%);background-size:200% 100%;
+    animation:dt-shimmer 1.2s linear infinite}
+  .dt-skel i:nth-child(1){width:62%;height:13px}
+  .dt-skel i:nth-child(2){width:88%}
+  .dt-skel i:nth-child(3){width:46%}
+  @keyframes dt-shimmer{to{background-position:-200% 0}}
+  .dt-spin{width:12px;height:12px;border-radius:50%;border:1.6px solid var(--border-2);border-top-color:var(--text-3);
+    animation:dt-spin .7s linear infinite}
+  @keyframes dt-spin{to{transform:rotate(360deg)}}
+
+  /* ③ Chân thẻ — đứng yên, luôn thấy nút Lưu */
+  .dt-foot{flex:0 0 auto;display:grid;gap:8px;padding:10px 12px 12px 14px;border-top:1px solid var(--border);background:var(--surface-2)}
+  .dt-field{display:flex;align-items:center;gap:8px;margin:0}
+  .dt-field span{font-size:11.5px;font-weight:600;color:var(--text-3);white-space:nowrap}
+  .dt-input{flex:1 1 auto;min-width:0;height:32px;padding:0 10px;border:1px solid var(--border-2);border-radius:var(--r-sm);
+    background:var(--surface);color:var(--text);font:inherit;font-size:13.5px}
+  .dt-input:focus{outline:none;border-color:var(--accent);box-shadow:var(--sh-focus)}
+  .dt-input::placeholder{color:var(--text-4)}
+  .dt-row{display:flex;align-items:center;gap:6px}
+  .dt-deck{flex:1 1 auto;min-width:0;height:30px;font-size:12.5px;padding-top:0;padding-bottom:0}
+  .dt-save{min-width:84px;justify-content:center}
+  .dt-save.is-saved,.dt-save.is-saved:hover{background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok-border);box-shadow:none}
+
+  /* ---------------------------------------------------- Cấu tạo thẻ */
+  .anat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .anat div{padding:14px 16px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface)}
+  .anat div > b:first-child{display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:6px}
+  .anat div > b:first-child em{font-style:normal;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11.5px;
+    background:var(--accent-soft);color:var(--accent-text)}
+  .anat p{margin:0;font-size:13px;line-height:1.6;color:var(--text-2)}
+
+  /* ----------------------------------------------- Bộ sưu tập trạng thái */
+  .gal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  .g-item{margin:0;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface);overflow:hidden;display:flex;flex-direction:column}
+  .g-canvas{flex:1 1 auto;padding:22px;display:flex;justify-content:center;align-items:flex-start;
+    background:var(--bg);color:var(--text);
+    background-image:radial-gradient(var(--border) 1px,transparent 1px);background-size:14px 14px}
+  .g-canvas .dt-card{width:400px}
+  .g-item figcaption{padding:11px 16px 13px;border-top:1px solid var(--border);font-size:12.5px;color:var(--text-3);line-height:1.55}
+  .g-item figcaption b{display:block;font-size:13.5px;color:var(--text);font-weight:600;margin-bottom:1px}
+  .g-snip{display:flex;flex-direction:column;gap:12px;width:100%;max-width:400px}
+  .g-line{font-family:Georgia,serif;font-size:15.5px;line-height:1.7;color:#222;background:#fff;border:1px solid #e2e2e2;
+    border-radius:8px;padding:12px 16px 30px;position:relative}
+  .g-line mark{background:#b9d5ff;color:inherit}
+  .g-line .dt-fab{position:absolute}
+  .g-cap{font-size:12px;color:var(--text-3)}
+
+  /* Popup hiện tại (để so sánh) — dựng lại gần đúng giao diện đang có */
+  .old{position:relative;width:340px;padding:.8rem 1rem;display:flex;flex-direction:column;gap:.45rem;
+    background:#fff;color:#101828;border:1px solid #d7dce5;border-radius:11px;font-family:Inter,system-ui,sans-serif;
+    box-shadow:0 20px 48px -12px rgba(16,24,40,.18),0 6px 16px -8px rgba(16,24,40,.1)}
+  .old .x{position:absolute;top:6px;right:8px;font-size:13px;color:#98a2b3}
+  .old .w{font-weight:700;display:flex;gap:.4rem;align-items:baseline}
+  .old .w span{font-weight:400;font-size:.8rem;color:#98a2b3}
+  .old .chips{display:flex;gap:5px}
+  .old .chips span{font-size:.74rem;padding:.14rem .6rem;border-radius:999px;border:1px solid #e7eaf0;background:#f2f4f8;color:#98a2b3}
+  .old .chips span.on{background:#4f46e5;border-color:#4f46e5;color:#fff}
+  .old .ta{padding:.35rem .55rem;border:1px solid #d7dce5;border-radius:8px;font-size:.9rem;line-height:1.45}
+  .old .sel{padding:.35rem .5rem;border:1px solid #d7dce5;border-radius:8px;font-size:.82rem}
+  .old .b{padding:.4rem;border-radius:8px;background:#4f46e5;color:#fff;font-size:.85rem;font-weight:600;text-align:center}
+
+  /* ---------------------------------------------------------- Bảng */
+  .tbl{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--border);border-radius:var(--r-md);overflow:hidden;
+    background:var(--surface);font-size:13px}
+  .tbl th,.tbl td{text-align:left;vertical-align:top;padding:11px 14px;border-bottom:1px solid var(--border);line-height:1.6}
+  .tbl tr:last-child td{border-bottom:0}
+  .tbl th{font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3);background:var(--surface-2)}
+  .tbl td:first-child{font-weight:600;color:var(--text);white-space:nowrap}
+  .tbl td{color:var(--text-2)}
+  .tbl kbd{font:11.5px ui-monospace,Consolas,monospace;padding:1px 5px;border:1px solid var(--border-2);border-radius:4px;background:var(--surface-2);color:var(--text)}
+
+  @media (max-width:920px){
+    .pg{padding:22px 16px 64px}
+    .pg-hero{grid-template-columns:1fr}
+    .anat,.gal{grid-template-columns:1fr}
+    .presets{margin-left:0}
+    .tbl td:first-child{white-space:normal}
+    .paper{padding:24px 22px}
+    .g-canvas{padding:14px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    :root:not([data-motion=full]) .dt-fab.is-arming .dt-ring circle{transition:none}
+  }
+</style>
+</head>
+<body class="dt-page">
+
+<header class="pg-top">
+  <a class="pg-back" href="../index.html"><i data-ico="left"></i>Tất cả màn hình</a>
+  <span class="sep"></span>
+  <span class="ttl">13 · Dịch nhanh khi bôi chữ</span>
+  <span class="spacer"></span>
+  <button class="icon-btn" data-theme-toggle aria-label="Đổi giao diện"></button>
+</header>
+
+<main class="pg">
+
+  <!-- ------------------------------------------------------------ Mở đầu -->
+  <section class="pg-hero">
+    <div>
+      <span class="t-label">Đề xuất layout · bôi chữ ở bất kỳ app nào trên máy</span>
+      <h1 class="t-display">Bôi chữ → biểu tượng → thẻ nhiều nguồn</h1>
+      <p>Bôi/tô chữ ở trình duyệt, Word, PDF… không còn bật ngay một popup. Cạnh con trỏ chỉ hiện một biểu tượng nhỏ;
+         rê chuột vào mới mở thẻ dịch. Thẻ gom nhiều nguồn nghĩa thành từng khối gập/mở được, lưu vào bộ từ ngay ở chân thẻ.</p>
+    </div>
+    <div class="chg">
+      <div><i data-ico="lang"></i><span><b>Biểu tượng trước</b>Bôi để copy thì không bị popup làm phiền. Rê chuột 250ms hoặc bấm mới mở thẻ.</span></div>
+      <div><i data-ico="layers"></i><span><b>Nhiều nguồn, gập/mở từng khối</b>Từ điển offline · Google Dịch · Anh–Anh & ví dụ, mỗi khối có trạng thái riêng.</span></div>
+      <div><i data-ico="pin"></i><span><b>Ghim, kéo, không che chữ</b>Thẻ nằm dưới vùng bôi, thiếu chỗ thì lật lên. Ghim để đọc tiếp mà thẻ vẫn ở đó.</span></div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------ Sân demo -->
+  <section class="sec" id="thu">
+    <div class="demo-bar">
+      <span class="hint"><i data-ico="sparkle"></i>Bôi đen một từ hoặc câu, hoặc nhấp đúp vào từ có gạch chấm. Rê chuột lên biểu tượng để mở thẻ.</span>
+      <div class="presets" role="group" aria-label="Xem nhanh trạng thái">
+        <button type="button" data-preset="">Tự thử</button>
+        <button type="button" data-preset="icon">Biểu tượng</button>
+        <button type="button" data-preset="word">Từ đơn</button>
+        <button type="button" data-preset="sentence">Câu</button>
+        <button type="button" data-preset="loading">Đang tải</button>
+        <button type="button" data-preset="offline">Mất mạng</button>
+        <button type="button" data-preset="pinned">Đã ghim</button>
+      </div>
+    </div>
+
+    <div class="stage" id="stage">
+      <div class="fw" aria-label="Một ứng dụng khác trên máy (trình đọc PDF)">
+        <div class="fw-title"><span class="doc-ico"></span>building-resilience.pdf — Trình đọc PDF<span class="fw-ctrls"><i></i><i></i><i></i></span></div>
+        <div class="fw-tool"><span class="pill">1 / 4</span><span>100%</span><span>Vừa trang</span><span>Tìm</span></div>
+        <div class="fw-doc">
+          <article class="paper" id="article">
+            <h3>Building <span class="try">resilience</span> at work</h3>
+            <div class="by">Chapter 2 · Habits that last</div>
+            <p><span class="try">Resilience</span> is not about avoiding every <span class="try">setback</span>. It is the <span class="try">capacity</span> to <span class="try">adapt</span> when plans fall apart, to bounce back after a hard week, and to keep learning even when progress feels slow.</p>
+            <p>People who <span class="try">thrive</span> under pressure usually build small habits that <span class="try">compound</span> over time. They review what went wrong, write down one lesson, and start again the next morning.</p>
+            <p>None of this requires talent. It requires a plan you can repeat on your worst day, and the patience to let small gains add up until they become the way you work.</p>
+          </article>
+        </div>
+      </div>
+      <div class="stage-toast" id="stageToast" hidden></div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------ Cấu tạo -->
+  <section class="sec">
+    <div class="sec-h"><h2 class="t-h1">Cấu tạo thẻ</h2><p>Rộng 400px · cao tự co giãn tới 560px · chỉ phần nguồn cuộn</p></div>
+    <div class="anat">
+      <div><b><em>1</em>Đầu thẻ</b><p>Từ + phiên âm + nút Nghe. Câu dài hiện tối đa 3 dòng, bấm để xem hết. Bên phải: Ghim · Mở trong Dịch nhanh · Đóng. Kéo ở đây để dời thẻ. Ngay dưới là hàng chip từ loại (n, v, adj…) lọc chung cho mọi khối.</p></div>
+      <div><b><em>2</em>Các khối nguồn</b><p>Mỗi nguồn một khối: tên, nhãn offline/online, trạng thái riêng (đang tra · số nghĩa · mất kết nối). Bấm đầu khối để gập/mở, app nhớ lựa chọn. Khối không có kết quả tự gập và mờ đi.</p></div>
+      <div><b><em>3</em>Chân thẻ</b><p>Bấm bất kỳ dòng nghĩa nào ở trên để đổ vào ô <b>Nghĩa lưu</b>, sửa được. Chọn bộ từ (mặc định bộ dùng gần nhất), Sao chép, Lưu — hoặc Enter trong ô nghĩa.</p></div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------ Trạng thái -->
+  <section class="sec">
+    <div class="sec-h"><h2 class="t-h1">Các trạng thái</h2><p>Bấm thử được: gập/mở khối, chọn từ loại, bấm nghĩa, ghim</p></div>
+    <div class="gal" id="gallery"></div>
+  </section>
+
+  <!-- ------------------------------------------------------------ Hành vi -->
+  <section class="sec">
+    <div class="sec-h"><h2 class="t-h1">Hành vi</h2></div>
+    <table class="tbl">
+      <thead><tr><th>Lúc</th><th>Điều xảy ra</th></tr></thead>
+      <tbody>
+        <tr><td>Bôi chữ / nhấp đúp ở app khác</td><td>Hiện biểu tượng 32px cạnh điểm nhả chuột. Không mở thẻ, không giành focus của app đang dùng.</td></tr>
+        <tr><td>Rê chuột lên biểu tượng</td><td>Bắt đầu tải bản dịch ngay. Giữ 250ms (vòng chạy quanh biểu tượng) thì mở thẻ; bấm thì mở luôn.</td></tr>
+        <tr><td>Biểu tượng tự ẩn</td><td>Sau 4 giây không đụng tới · gõ phím · cuộn chuột · bấm chỗ khác · <kbd>Esc</kbd>.</td></tr>
+        <tr><td>Vị trí thẻ</td><td>Cách đáy vùng bôi 10px. Không đủ chỗ thì lật lên trên vùng bôi. Thẻ giãn ra thì cạnh sát vùng bôi đứng yên — không bao giờ che chữ đang bôi.</td></tr>
+        <tr><td>Thẻ chưa ghim</td><td>Bấm ra ngoài, <kbd>Esc</kbd> hoặc nút Đóng là đóng.</td></tr>
+        <tr><td>Thẻ đã ghim</td><td>Bấm ra ngoài không đóng. Bôi chữ mới thì thẻ cập nhật tại chỗ, không qua biểu tượng. Kéo đầu thẻ để dời chỗ — kéo là tự ghim.</td></tr>
+        <tr><td>Phím trong thẻ</td><td><kbd>Enter</kbd> ở ô Nghĩa lưu = Lưu · <kbd>Esc</kbd> = đóng.</td></tr>
+        <tr><td>Mở trong Dịch nhanh</td><td>Đóng thẻ, mở cửa sổ Dịch nhanh (<kbd>Alt</kbd>+<kbd>X</kbd>) với sẵn chữ đã bôi để xem đầy đủ mọi nghĩa.</td></tr>
+        <tr><td>Giảm chuyển động</td><td>Biểu tượng và thẻ hiện ngay, không trượt; vòng 250ms thay bằng viền nhấn.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ------------------------------------------------------------ Tham khảo -->
+  <section class="sec">
+    <div class="sec-h"><h2 class="t-h1">Tham khảo → mượn gì</h2><p>Chỉ mượn cách bố trí, không dùng hình hay thương hiệu của các phần mềm này</p></div>
+    <table class="tbl">
+      <thead><tr><th>Phần mềm</th><th>Điểm đáng học</th><th>EngMaster áp dụng</th></tr></thead>
+      <tbody>
+        <tr><td>Google Dịch (tiện ích trình duyệt)</td><td>Bôi chữ chỉ hiện một biểu tượng nhỏ, bấm mới dịch.</td><td>Biểu tượng trước; rê 250ms hoặc bấm là mở thẻ.</td></tr>
+        <tr><td>QTranslate</td><td>Dịch chữ ở mọi ứng dụng Windows, có biểu tượng cạnh vùng chọn và nhiều dịch vụ.</td><td>Dùng cho mọi app trên máy, nhiều nguồn trong một thẻ.</td></tr>
+        <tr><td>Saladict</td><td>Các từ điển xếp chồng thành khối, gập/mở từng khối, ghim bảng tra.</td><td>Khối nguồn gập/mở được và được nhớ; nút Ghim.</td></tr>
+        <tr><td>Bob · Pot</td><td>Mỗi dịch vụ một khối kết quả với trạng thái tải riêng; cửa sổ dịch gọn, ghim được.</td><td>Trạng thái riêng ở đầu từng khối; khối lỗi có nút Thử lại; thẻ tự co giãn theo nội dung.</td></tr>
+        <tr><td>Eudic · Mate Translate</td><td>Từ + phiên âm + nút nghe đặt liền nhau; nghĩa theo từ loại; lưu vào sổ từ ngay.</td><td>Đầu thẻ từ + phiên âm + Nghe; chip từ loại; chân thẻ Lưu vào bộ từ.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+</main>
+
+<script src="../app.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var I = function (n, c) { return window.EMIcon(n, c || ''); };
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+
+  /* ================================================================ DỮ LIỆU MẪU */
+  var POS_VI = { n: 'Danh từ', v: 'Động từ', adj: 'Tính từ', adv: 'Trạng từ' };
+  var DECKS = ['IELTS Core 3000', 'Từ mới tuần này', 'Đọc sách tiếng Anh', 'Chưa phân loại'];
+
+  var WORDS = {
+    compound: {
+      phon: '/ˈkɒmpaʊnd/',
+      offline: { pos: 'n', vi: 'hợp chất; khu nhà có tường bao' },
+      google: { main: 'hợp chất', senses: { n: ['hợp chất', 'khu nhà', 'từ ghép'], v: ['cộng dồn', 'làm trầm trọng thêm', 'pha trộn'], adj: ['kép', 'phức hợp'] } },
+      en: {
+        n: [{ d: 'A thing that is composed of two or more separate elements.', v: 'Thứ được tạo thành từ hai hay nhiều thành phần riêng biệt.', ex: 'Water is a compound of hydrogen and oxygen.', exv: 'Nước là hợp chất của hydro và oxy.' }],
+        v: [{ d: 'Make (something bad) worse; intensify the negative aspects of.', v: 'Làm cho (điều tồi tệ) càng tồi tệ hơn.', ex: 'The problem was compounded by poor planning.', exv: 'Vấn đề càng trầm trọng vì lên kế hoạch kém.' },
+            { d: '(of interest or gains) accumulate over time.', v: '(lãi, lợi ích) cộng dồn theo thời gian.', ex: 'Small habits compound over time.', exv: 'Thói quen nhỏ cộng dồn theo thời gian.' },
+            { d: 'Mix or combine (ingredients or constituents).', v: 'Trộn, kết hợp (các thành phần).', ex: 'Compound the powder with water.', exv: 'Trộn bột với nước.' }],
+        adj: [{ d: 'Made up or consisting of several parts or elements.', v: 'Gồm nhiều phần hoặc yếu tố.', ex: 'A compound sentence has two clauses.', exv: 'Câu ghép có hai mệnh đề.' }]
+      }
+    },
+    resilience: {
+      phon: '/rɪˈzɪliəns/',
+      offline: { pos: 'n', vi: 'khả năng phục hồi; tính đàn hồi' },
+      google: { main: 'khả năng phục hồi', senses: { n: ['khả năng phục hồi', 'sự kiên cường', 'tính đàn hồi'] } },
+      en: { n: [{ d: 'The capacity to recover quickly from difficulties; toughness.', v: 'Khả năng hồi phục nhanh sau khó khăn; sự bền bỉ.', ex: 'Her resilience helped her through a hard year.', exv: 'Sự kiên cường giúp cô vượt qua một năm khó khăn.' },
+               { d: 'The ability of a substance to spring back into shape.', v: 'Khả năng của vật liệu trở lại hình dạng cũ.', ex: 'the resilience of rubber', exv: 'độ đàn hồi của cao su' }] }
+    },
+    setback: {
+      phon: '/ˈsetbæk/',
+      offline: { pos: 'n', vi: 'sự thất bại; trở ngại' },
+      google: { main: 'trở ngại', senses: { n: ['trở ngại', 'thất bại', 'sự thụt lùi'] } },
+      en: { n: [{ d: 'A reversal or check in progress.', v: 'Sự chững lại hoặc thụt lùi trong tiến trình.', ex: 'A minor setback will not stop us.', exv: 'Một trở ngại nhỏ sẽ không cản được chúng ta.' }] }
+    },
+    capacity: {
+      phon: '/kəˈpæsəti/',
+      offline: { pos: 'n', vi: 'sức chứa; năng lực' },
+      google: { main: 'năng lực', senses: { n: ['năng lực', 'sức chứa', 'công suất', 'khả năng'], adj: ['tối đa', 'kín chỗ'] } },
+      en: { n: [{ d: 'The ability or power to do, experience, or understand something.', v: 'Khả năng làm, trải nghiệm hoặc hiểu điều gì đó.', ex: 'the capacity to adapt', exv: 'khả năng thích nghi' },
+               { d: 'The maximum amount that something can contain.', v: 'Lượng tối đa mà một vật có thể chứa.', ex: 'The stadium has a capacity of 50,000.', exv: 'Sân vận động có sức chứa 50.000 người.' }] }
+    },
+    adapt: {
+      phon: '/əˈdæpt/',
+      offline: { pos: 'v', vi: 'thích nghi; sửa lại cho hợp' },
+      google: { main: 'thích nghi', senses: { v: ['thích nghi', 'thích ứng', 'điều chỉnh', 'chuyển thể'] } },
+      en: { v: [{ d: 'Become adjusted to new conditions.', v: 'Trở nên phù hợp với điều kiện mới.', ex: 'Children adapt quickly to new schools.', exv: 'Trẻ em thích nghi nhanh với trường mới.' },
+               { d: 'Make (something) suitable for a new use or purpose.', v: 'Sửa đổi (thứ gì) cho hợp với mục đích mới.', ex: 'The novel was adapted for television.', exv: 'Cuốn tiểu thuyết được chuyển thể thành phim truyền hình.' }] }
+    },
+    thrive: {
+      phon: '/θraɪv/',
+      offline: { pos: 'v', vi: 'phát triển mạnh; thịnh vượng' },
+      google: { main: 'phát triển mạnh', senses: { v: ['phát triển mạnh', 'thịnh vượng', 'lớn mạnh'] } },
+      en: { v: [{ d: 'Grow or develop well or vigorously.', v: 'Lớn lên hoặc phát triển tốt, mạnh mẽ.', ex: 'Some people thrive under pressure.', exv: 'Có người càng chịu áp lực càng làm tốt.' }] }
+    }
+  };
+
+  var GLOSS = {
+    building: 'xây dựng', at: 'ở, tại', work: 'công việc', resilience: 'khả năng phục hồi', is: 'là', not: 'không', about: 'về',
+    avoiding: 'tránh', every: 'mọi', setback: 'trở ngại', it: 'nó', the: null, capacity: 'năng lực', to: 'để', adapt: 'thích nghi',
+    when: 'khi', plans: 'kế hoạch', fall: 'rơi, đổ', apart: 'rời ra', bounce: 'nảy', back: 'trở lại', after: 'sau', a: 'một',
+    hard: 'vất vả', week: 'tuần', and: 'và', keep: 'tiếp tục', learning: 'học hỏi', even: 'ngay cả', progress: 'tiến bộ',
+    feels: 'cảm thấy', slow: 'chậm', people: 'mọi người', who: 'người mà', thrive: 'phát triển mạnh', under: 'dưới',
+    pressure: 'áp lực', usually: 'thường', build: 'xây dựng', small: 'nhỏ', habits: 'thói quen', that: 'mà', compound: 'cộng dồn',
+    over: 'qua', time: 'thời gian', they: 'họ', review: 'xem lại', what: 'điều', went: 'đã đi', wrong: 'sai', write: 'viết',
+    down: 'xuống', one: 'một', lesson: 'bài học', start: 'bắt đầu', again: 'lại', next: 'tiếp theo', morning: 'buổi sáng',
+    none: 'không gì', of: 'của', this: 'này', requires: 'đòi hỏi', talent: 'tài năng', plan: 'kế hoạch', you: 'bạn', can: 'có thể',
+    repeat: 'lặp lại', on: 'vào', your: 'của bạn', worst: 'tệ nhất', day: 'ngày', patience: 'sự kiên nhẫn', let: 'để cho',
+    gains: 'thành quả', add: 'cộng', up: 'lên', until: 'cho đến khi', become: 'trở thành', way: 'cách'
+  };
+
+  var SENTS = [
+    ['Resilience is not about avoiding every setback.', 'Kiên cường không phải là tránh được mọi trở ngại.'],
+    ['It is the capacity to adapt when plans fall apart, to bounce back after a hard week, and to keep learning even when progress feels slow.', 'Đó là khả năng thích nghi khi kế hoạch đổ vỡ, gượng dậy sau một tuần vất vả và tiếp tục học ngay cả khi tiến bộ có vẻ chậm.'],
+    ['People who thrive under pressure usually build small habits that compound over time.', 'Những người làm tốt dưới áp lực thường xây dựng các thói quen nhỏ cộng dồn theo thời gian.'],
+    ['They review what went wrong, write down one lesson, and start again the next morning.', 'Họ xem lại điều gì đã sai, ghi lại một bài học và bắt đầu lại vào sáng hôm sau.'],
+    ['None of this requires talent.', 'Không điều nào trong số này đòi hỏi tài năng.'],
+    ['It requires a plan you can repeat on your worst day, and the patience to let small gains add up until they become the way you work.', 'Nó đòi hỏi một kế hoạch bạn có thể lặp lại cả vào ngày tệ nhất, và sự kiên nhẫn để những tiến bộ nhỏ cộng dồn cho tới khi trở thành cách bạn làm việc.']
+  ];
+  var PHRASES = {
+    'bounce back': 'gượng dậy, phục hồi trở lại', 'fall apart': 'đổ vỡ, tan rã', 'under pressure': 'dưới áp lực',
+    'over time': 'theo thời gian', 'small habits': 'những thói quen nhỏ', 'plans fall apart': 'kế hoạch đổ vỡ',
+    'add up': 'cộng dồn lại', 'went wrong': 'đã sai, trục trặc', 'building resilience at work': 'Xây dựng sự kiên cường trong công việc'
+  };
+
+  var norm = function (w) { return w.toLowerCase().replace(/^[^a-z]+|[^a-z]+$/g, ''); };
+
+  // Chữ đã bôi -> dữ liệu mẫu (thay cho translate / translateOnlineDetailed / lookupWordDetails / glossPhrase)
+  function resolve(text) {
+    var t = text.trim().replace(/\s+/g, ' ');
+    if (!/\s/.test(t)) {
+      var w = norm(t);
+      if (WORDS[w]) return Object.assign({ kind: 'word', text: t, word: w }, WORDS[w]);
+      if (w === 'recieve') return { kind: 'word', text: t, word: w, phon: '', offline: null, google: { noMeaning: true }, en: {} };
+      var g = GLOSS[w];
+      return { kind: 'word', text: t, word: w, phon: '', offline: g ? { pos: '', vi: g } : null,
+               google: g ? { main: g, senses: {} } : { noMeaning: true }, en: {} };
+    }
+    var low = t.toLowerCase().replace(/[.,;:]+$/, '');
+    var vi = PHRASES[low], sample = false;
+    if (!vi) {
+      var hits = SENTS.filter(function (s) { return t.indexOf(s[0].slice(0, -1)) >= 0; });
+      if (hits.length) vi = hits.map(function (s) { return s[1]; }).join(' ');
+    }
+    if (!vi) { vi = 'Bản dịch mẫu cho đoạn vừa bôi (mockup chưa nối dịch vụ dịch thật).'; sample = true; }
+    var words = t.split(' ');
+    return {
+      kind: 'phrase', text: t, sentence: /[.!?]$/.test(t) || words.length > 6, count: words.length,
+      google: { main: vi, sample: sample },
+      gloss: words.slice(0, 12).map(function (x) { var k = norm(x); return { w: x.replace(/[.,;:!?]+$/, ''), vi: GLOSS.hasOwnProperty(k) ? GLOSS[k] : null }; }),
+      more: Math.max(0, words.length - 12)
+    };
+  }
+
+  /* ================================================================ THẺ */
+  var OPEN_KEY = 'em-dt-open';
+  function readOpen() { try { return JSON.parse(localStorage.getItem(OPEN_KEY)) || {}; } catch (e) { return {}; } }
+  function writeOpen(m) { try { localStorage.setItem(OPEN_KEY, JSON.stringify(m)); } catch (e) {} }
+
+  function sources(d) { return d.kind === 'word' ? ['offline', 'google', 'en'] : ['google', 'gloss']; }
+
+  // opts: { host, static, sim: 'normal'|'instant'|'loading'|'offline', onClose, onToast, onPinChange }
+  function Card(opts) {
+    this.o = opts;
+    this.el = document.createElement('div');
+    this.el.className = 'dt-card' + (opts.static ? ' is-static' : '');
+    this.el.setAttribute('role', 'dialog');
+    this.el.setAttribute('aria-label', 'Bản dịch');
+    this.el.innerHTML = '<div class="dt-top"></div><div class="dt-body"></div>' +
+      '<footer class="dt-foot">' +
+        '<label class="dt-field"><span>Nghĩa lưu</span><input class="dt-input" placeholder="Bấm một nghĩa ở trên hoặc tự gõ"></label>' +
+        '<div class="dt-row">' +
+          '<select class="select dt-deck" aria-label="Bộ từ để lưu">' + DECKS.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('') + '</select>' +
+          '<button class="dt-ibtn" type="button" data-act="copy" title="Sao chép nghĩa" aria-label="Sao chép nghĩa">' + I('copy') + '</button>' +
+          '<button class="btn btn-primary btn-sm dt-save" type="button" data-act="save">' + I('save') + 'Lưu</button>' +
+        '</div>' +
+      '</footer>';
+    this.top = $('.dt-top', this.el);
+    this.body = $('.dt-body', this.el);
+    this.input = $('.dt-input', this.el);
+    this.deck = $('.dt-deck', this.el);
+    this.saveBtn = $('.dt-save', this.el);
+    this.pinned = false;
+    this.timers = [];
+    this.bind();
+    opts.host.appendChild(this.el);
+  }
+
+  Card.prototype.setText = function (text, preset) {
+    preset = preset || {};
+    this.timers.forEach(clearTimeout); this.timers = [];
+    this.d = resolve(text);
+    this.pos = 'all';
+    this.picked = null;
+    this.touched = false;          // người dùng đã bấm/sửa nghĩa -> không tự ghi đè ô Nghĩa lưu nữa
+    this.expandSrc = false;
+    this.force = {};               // khối người dùng tự mở dù đang trống
+    this.st = {};
+    var self = this, sim = this.o.sim || 'normal';
+    sources(this.d).forEach(function (s) { self.st[s] = self.initial(s, sim); });
+    this.setSaved(false);
+    this.input.value = '';
+    this.fillDefault();
+    this.render();
+    if (sim === 'normal' || sim === 'offline') {
+      this.later('google', sim === 'offline' ? 650 : 420, sim);
+      if (this.d.kind === 'word') this.later('en', sim === 'offline' ? 700 : 900, sim);
+    }
+    if (preset.pinned) this.setPinned(true);
+    if (preset.pick) this.pick(preset.pick);
+    if (preset.saved) this.setSaved(true);
+  };
+
+  // Trạng thái ban đầu của từng nguồn. Nguồn offline có ngay; nguồn online phải chờ.
+  Card.prototype.initial = function (s, sim) {
+    var d = this.d;
+    if (s === 'offline') return d.offline ? 'ok' : 'empty';
+    if (s === 'gloss') return 'ok';
+    if (sim === 'instant') return this.resultOf(s);
+    if (sim === 'offline-static') return 'error';
+    return 'loading';
+  };
+  Card.prototype.resultOf = function (s) {
+    var d = this.d;
+    if (s === 'google') return d.google.noMeaning ? 'nomeaning' : 'ok';
+    if (s === 'en') return Object.keys(d.en || {}).length ? 'ok' : 'empty';
+    return 'ok';
+  };
+  Card.prototype.later = function (s, ms, sim) {
+    var self = this;
+    this.timers.push(setTimeout(function () {
+      self.st[s] = sim === 'offline' ? 'error' : self.resultOf(s);
+      self.fillDefault();
+      self.render();
+    }, ms));
+  };
+
+  // Ô Nghĩa lưu: offline có ngay thì lấy offline, chưa có thì chờ nghĩa chính của Google
+  Card.prototype.fillDefault = function () {
+    if (this.touched) return;
+    var d = this.d, v = '';
+    if (d.kind === 'word' && d.offline) v = d.offline.vi.split(';')[0].trim();
+    else if (this.st.google === 'ok') v = d.google.main;
+    this.input.value = v;
+  };
+
+  Card.prototype.posList = function () {
+    var d = this.d, set = {};
+    if (d.kind !== 'word') return [];
+    if (this.st.google === 'ok') Object.keys(d.google.senses || {}).forEach(function (p) { set[p] = 1; });
+    if (this.st.en === 'ok') Object.keys(d.en || {}).forEach(function (p) { set[p] = 1; });
+    return ['n', 'v', 'adj', 'adv'].filter(function (p) { return set[p]; });
+  };
+
+  Card.prototype.isOpen = function (s) {
+    var st = this.st[s];
+    if (st === 'empty' || st === 'nomeaning') return !!this.force[s];
+    var m = readOpen();
+    return m[s] !== false;
+  };
+
+  Card.prototype.render = function () {
+    var d = this.d, self = this;
+    // ---- Đầu thẻ
+    var actions =
+      '<div class="dt-head-actions">' +
+        '<button class="dt-ibtn" type="button" data-act="pin" aria-pressed="' + this.pinned + '" title="' + (this.pinned ? 'Bỏ ghim' : 'Ghim thẻ (không tự đóng)') + '" aria-label="Ghim thẻ">' + I('pin') + '</button>' +
+        '<button class="dt-ibtn" type="button" data-act="full" title="Mở trong Dịch nhanh (Alt+X)" aria-label="Mở trong Dịch nhanh">' + I('expand') + '</button>' +
+        '<button class="dt-ibtn" type="button" data-act="close" title="Đóng (Esc)" aria-label="Đóng">' + I('x') + '</button>' +
+      '</div>';
+    var main;
+    if (d.kind === 'word') {
+      main = '<div class="dt-word"><strong>' + esc(d.word) + '</strong>' + (d.phon ? '<span class="dt-phon">' + esc(d.phon) + '</span>' : '') +
+             '<button class="dt-ibtn sm" type="button" data-act="speak" title="Nghe phát âm" aria-label="Nghe phát âm">' + I('speak') + '</button></div>';
+    } else {
+      main = '<p class="dt-srctext' + (this.expandSrc ? ' is-open' : '') + '" data-act="more" title="Bấm để xem hết / thu gọn">' + esc(d.text) + '</p>' +
+             '<div class="dt-meta"><span>' + (d.sentence ? 'Câu' : 'Cụm từ') + ' · ' + d.count + ' từ</span>' +
+             '<button class="dt-ibtn sm" type="button" data-act="speak" title="Nghe câu" aria-label="Nghe câu">' + I('speak') + '</button></div>';
+    }
+    var posbar = '';
+    var plist = this.posList();
+    if (plist.length > 1) {
+      posbar = '<div class="dt-posbar" role="group" aria-label="Lọc theo từ loại">' +
+        '<button type="button" class="dt-chip' + (this.pos === 'all' ? ' is-active' : '') + '" data-pos="all">Tất cả</button>' +
+        plist.map(function (p) {
+          return '<button type="button" class="dt-chip' + (self.pos === p ? ' is-active' : '') + '" data-pos="' + p + '"><b>' + p + '</b>' + POS_VI[p] + '</button>';
+        }).join('') + '</div>';
+    }
+    this.top.innerHTML = '<header class="dt-head" data-drag><div class="dt-head-main">' + main + '</div>' + actions + '</header>' + posbar;
+
+    // ---- Các khối nguồn
+    var scroll = this.body.scrollTop;
+    this.body.innerHTML = sources(d).map(function (s) { return self.renderSrc(s); }).join('');
+    this.body.scrollTop = scroll;
+    this.el.classList.toggle('is-pinned', this.pinned);
+  };
+
+  var SRC_META = {
+    offline: { mark: 'E', name: 'Từ điển EngMaster', tag: 'offline' },
+    google: { mark: 'G', name: 'Google Dịch', tag: 'online' },
+    en: { mark: 'A', name: 'Anh–Anh & ví dụ', tag: 'online' },
+    gloss: { mark: 'E', name: 'Nghĩa từng từ', tag: 'offline' }
+  };
+
+  Card.prototype.inPos = function (p) { return this.pos === 'all' || this.pos === p; };
+
+  Card.prototype.pickBtn = function (text, cls, inner) {
+    var on = this.picked === text;
+    return '<button type="button" class="dt-pick ' + (cls || '') + (on ? ' is-picked' : '') + '" data-pick="' + esc(text) + '">' + (inner || esc(text)) + '</button>';
+  };
+
+  Card.prototype.renderSrc = function (s) {
+    var d = this.d, st = this.st[s], m = SRC_META[s], self = this;
+    var state = '', body = '';
+    if (st === 'loading') {
+      state = '<span class="dt-spin" aria-hidden="true"></span>Đang tra';
+      body = '<div class="dt-skel" aria-label="Đang tải"><i></i><i></i><i></i></div>';
+    } else if (st === 'error') {
+      state = 'Mất kết nối';
+      body = '<div class="dt-err">' + I('alert') + 'Không kết nối được dịch vụ.' +
+             '<button class="btn btn-sm" type="button" data-act="retry" data-src="' + s + '">' + I('refresh') + 'Thử lại</button></div>';
+    } else if (st === 'empty') {
+      state = 'Không có kết quả';
+      body = '<p class="dt-empty">' + (s === 'offline' ? 'Từ này chưa có trong từ điển offline.' : 'Không tìm thấy định nghĩa Anh–Anh cho “' + esc(d.word || d.text) + '”.') + '</p>';
+    } else if (st === 'nomeaning') {
+      state = 'Không có nghĩa';
+      body = '<p class="dt-note">Không tìm thấy nghĩa tiếng Việt của “' + esc(d.word || d.text) + '”. Có thể là chữ gõ sai, tên riêng hoặc viết tắt.</p>';
+    } else if (s === 'offline') {
+      state = '1 nghĩa';
+      body = this.pickBtn(d.offline.vi, '', (d.offline.pos ? '<span class="dt-pos">' + d.offline.pos + '</span>' : '') + esc(d.offline.vi));
+    } else if (s === 'google' && d.kind === 'word') {
+      var groups = Object.keys(d.google.senses || {}).filter(function (p) { return self.inPos(p); });
+      var n = 0; Object.keys(d.google.senses || {}).forEach(function (p) { n += d.google.senses[p].length; });
+      state = (n || 1) + ' nghĩa';
+      body = this.pickBtn(d.google.main, 'dt-primary') +
+        groups.map(function (p) {
+          return '<div class="dt-grp"><span class="dt-pos">' + p + '</span><div class="dt-senses">' +
+            d.google.senses[p].map(function (v) { return self.pickBtn(v, 'dt-sense'); }).join('') + '</div></div>';
+        }).join('');
+    } else if (s === 'google') {
+      state = d.google.sample ? 'Bản mẫu' : 'Đã dịch';
+      body = this.pickBtn(d.google.main, 'dt-primary long') +
+        (d.google.sample ? '<p class="dt-note">Trong app, chỗ này là bản dịch thật của Google.</p>' : '');
+    } else if (s === 'en') {
+      var total = 0, shown = 0;
+      Object.keys(d.en).forEach(function (p) { total += d.en[p].length; });
+      state = total + ' định nghĩa';
+      body = Object.keys(d.en).filter(function (p) { return self.inPos(p); }).map(function (p) {
+        // "Tất cả": mỗi từ loại 1 định nghĩa cho gọn; đã chọn một từ loại thì hiện tới 3
+        var list = d.en[p].slice(0, self.pos === 'all' ? 1 : 3); shown += list.length;
+        return '<div class="dt-grp-label"><span class="dt-pos">' + p + '</span>' + POS_VI[p] + '</div>' +
+          list.map(function (u, i) {
+            return '<div class="dt-usage"><span class="dt-usage-no">' + (i + 1) + '</span><div>' +
+              self.pickBtn(u.v) + '<p class="dt-def-en">' + esc(u.d) + '</p>' +
+              (u.ex ? '<div class="dt-ex"><q>' + esc(u.ex) + '</q><span>' + esc(u.exv) + '</span></div>' : '') +
+              '</div></div>';
+          }).join('');
+      }).join('');
+      var hidden = Object.keys(d.en).filter(function (p) { return self.inPos(p); })
+        .reduce(function (a, p) { return a + d.en[p].length; }, 0) - shown;
+      if (hidden > 0) body += '<button class="dt-link" type="button" data-act="full">Xem thêm ' + hidden + ' định nghĩa trong Dịch nhanh ' + I('right') + '</button>';
+    } else if (s === 'gloss') {
+      state = d.gloss.length + d.more + ' từ';
+      body = '<dl class="dt-gloss">' + d.gloss.map(function (g) {
+        return '<dt>' + esc(g.w) + '</dt><dd' + (g.vi ? '' : ' class="none"') + '>' + (g.vi ? esc(g.vi) : '—') + '</dd>';
+      }).join('') + '</dl>' + (d.more ? '<p class="dt-note">+' + d.more + ' từ nữa</p>' : '');
+    }
+    var open = this.isOpen(s) || st === 'error';
+    var empty = st === 'empty' || st === 'nomeaning';
+    return '<section class="dt-src' + (empty ? ' is-empty' : '') + '" data-src="' + s + '" data-open="' + open + '">' +
+      '<button type="button" class="dt-src-head" data-act="toggle" aria-expanded="' + open + '">' +
+        '<span class="dt-mark">' + m.mark + '</span>' + m.name + '<span class="dt-tag">' + m.tag + '</span>' +
+        '<span class="dt-state' + (st === 'error' ? ' err' : '') + '">' + state + '</span>' + I('down', 'dt-chev') +
+      '</button><div class="dt-src-body">' + body + '</div></section>';
+  };
+
+  Card.prototype.pick = function (text) {
+    this.picked = text;
+    this.touched = true;
+    this.input.value = text;
+    this.setSaved(false);
+    this.render();
+  };
+  Card.prototype.setSaved = function (on) {
+    this.saved = on;
+    this.saveBtn.classList.toggle('is-saved', on);
+    this.saveBtn.innerHTML = on ? I('check') + 'Đã lưu' : I('save') + 'Lưu';
+    this.saveBtn.title = on ? 'Đã lưu vào ' + this.deck.value : 'Lưu vào bộ từ đã chọn (Enter)';
+    this.deck.disabled = on;
+  };
+  Card.prototype.setPinned = function (on) {
+    this.pinned = on;
+    this.render();
+    if (this.o.onPinChange) this.o.onPinChange(on);
+  };
+  Card.prototype.speak = function () {
+    try {
+      var u = new SpeechSynthesisUtterance(this.d.word || this.d.text);
+      u.lang = 'en-US'; u.rate = this.d.kind === 'word' ? 0.86 : 0.95;
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+    } catch (e) {}
+  };
+
+  Card.prototype.bind = function () {
+    var self = this;
+    this.el.addEventListener('click', function (e) {
+      var t = e.target.closest('[data-act],[data-pick],[data-pos]');
+      if (!t || !self.el.contains(t)) return;
+      if (t.hasAttribute('data-pick')) return self.pick(t.getAttribute('data-pick'));
+      if (t.hasAttribute('data-pos')) {
+        self.pos = t.getAttribute('data-pos');
+        // Đổi từ loại -> ô Nghĩa lưu nhận 3 nghĩa đầu của loại đó (như popup hiện tại)
+        var g = self.d.google && self.d.google.senses && self.d.google.senses[self.pos];
+        if (g) { self.input.value = g.slice(0, 3).join(', '); self.touched = true; self.picked = null; self.setSaved(false); }
+        return self.render();
+      }
+      var act = t.getAttribute('data-act');
+      if (act === 'toggle') {
+        var s = t.parentNode.getAttribute('data-src'), st = self.st[s];
+        var openNow = t.parentNode.getAttribute('data-open') === 'true';
+        if (st === 'empty' || st === 'nomeaning') self.force[s] = !openNow;
+        else { var m = readOpen(); m[s] = !openNow; writeOpen(m); }
+        self.render();
+      } else if (act === 'pin') self.setPinned(!self.pinned);
+      else if (act === 'close') { if (self.o.onClose) self.o.onClose(); }
+      else if (act === 'full') { if (self.o.onToast) self.o.onToast(I('expand') + 'Mở cửa sổ Dịch nhanh với “' + esc((self.d.word || self.d.text).slice(0, 40)) + '”'); if (self.o.onClose) self.o.onClose(); }
+      else if (act === 'speak') self.speak();
+      else if (act === 'more') { self.expandSrc = !self.expandSrc; self.render(); }
+      else if (act === 'retry') { var src = t.getAttribute('data-src'); self.st[src] = 'loading'; self.render(); self.later(src, 600, 'normal'); }
+      else if (act === 'copy') {
+        try { navigator.clipboard.writeText(self.input.value); } catch (err) {}
+        t.innerHTML = I('check'); t.title = 'Đã sao chép';
+        setTimeout(function () { t.innerHTML = I('copy'); t.title = 'Sao chép nghĩa'; }, 1600);
+      } else if (act === 'save') self.save();
+    });
+    this.input.addEventListener('input', function () { self.touched = true; self.picked = null; self.setSaved(false); self.render(); });
+    this.input.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !self.saved) { e.preventDefault(); self.save(); } });
+  };
+  Card.prototype.save = function () {
+    if (!this.input.value.trim() || this.saved) return;
+    this.setSaved(true);
+    if (this.o.onToast) this.o.onToast(I('check') + 'Đã lưu “' + esc((this.d.word || this.d.text).slice(0, 32)) + '” vào ' + esc(this.deck.value));
+  };
+  Card.prototype.destroy = function () { this.timers.forEach(clearTimeout); this.el.remove(); };
+
+  /* ================================================================ BIỂU TƯỢNG */
+  function makeFab(host, isStatic) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'dt-fab' + (isStatic ? ' is-static' : '');
+    b.setAttribute('aria-label', 'Dịch đoạn đã chọn');
+    b.title = 'Dịch đoạn đã chọn';
+    b.innerHTML = I('lang') + '<svg class="dt-ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18"/></svg>';
+    host.appendChild(b);
+    return b;
+  }
+
+  /* ================================================================ SÂN DEMO */
+  var stage = $('#stage'), article = $('#article'), toastEl = $('#stageToast');
+  var fab = null, card = null, anchor = null, side = 'below', manual = false;
+  var hideTimer = 0, hoverTimer = 0, toastTimer = 0, pendingText = '';
+
+  function toast(html) {
+    toastEl.innerHTML = html; toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.hidden = true; }, 2600);
+  }
+
+  function stageBox() { return stage.getBoundingClientRect(); }
+  function rel(r) { var s = stageBox(); return { left: r.left - s.left, right: r.right - s.left, top: r.top - s.top, bottom: r.bottom - s.top }; }
+
+  function hideFab() {
+    clearTimeout(hideTimer); clearTimeout(hoverTimer);
+    if (fab) { fab.remove(); fab = null; }
+  }
+  function closeCard() {
+    if (card) { card.destroy(); card = null; }
+    manual = false;
+  }
+
+  function armHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () { if (fab && !fab.matches(':hover')) hideFab(); }, 4000);
+  }
+
+  function showFab(text, sticky) {
+    hideFab();
+    pendingText = text;
+    fab = makeFab(stage);
+    var W = stage.clientWidth, H = stage.clientHeight;
+    var x = Math.min(Math.max(anchor.x + 8, 6), W - 38);
+    var y = Math.min(Math.max(anchor.y + 10, 6), H - 38);
+    fab.style.left = x + 'px'; fab.style.top = y + 'px';
+    if (!sticky) armHide();
+    fab.addEventListener('pointerenter', function () {
+      clearTimeout(hideTimer);
+      prepareCard(text);               // tải trước ngay khi rê chuột vào
+      fab.classList.add('is-arming');
+      hoverTimer = setTimeout(openCard, 250);
+    });
+    fab.addEventListener('pointerleave', function () {
+      clearTimeout(hoverTimer);
+      if (fab) { fab.classList.remove('is-arming'); armHide(); }
+    });
+    fab.addEventListener('click', function () { prepareCard(text); openCard(); });
+  }
+
+  function prepareCard(text, sim, preset) {
+    if (card && card.text === text && !sim) return;
+    closeCard();
+    card = new Card({
+      host: stage, sim: sim || 'normal',
+      onClose: function () { closeCard(); },
+      onToast: toast,
+      onPinChange: function () {}
+    });
+    card.text = text;
+    card.el.hidden = true;
+    card.setText(text, preset);
+    new ResizeObserver(function () { place(); }).observe(card.el);
+    bindDrag(card);
+  }
+
+  function openCard() {
+    if (!card) return;
+    var fabLeft = fab ? parseFloat(fab.style.left) : anchor.x;
+    hideFab();
+    card.el.hidden = false;
+    var W = stage.clientWidth;
+    var w = card.el.offsetWidth;
+    card.el.style.left = Math.min(Math.max(fabLeft - 16, 8), W - w - 8) + 'px';
+    side = null;
+    place();
+  }
+
+  // Dưới vùng bôi; thiếu chỗ thì lật lên trên. Chọn phía MỘT LẦN theo chiều cao dự kiến (không theo
+  // chiều cao lúc còn đang tải), rồi giới hạn chiều cao thẻ trong phần trống của phía đó — thẻ giãn ra
+  // thì cạnh sát vùng bôi đứng yên và không bao giờ đè lên chữ đang bôi.
+  var EXPECTED_H = 420, MIN_H = 180;
+  function place() {
+    if (!card || card.el.hidden || manual) return;
+    var H = stage.clientHeight, gap = 10, pad = 8;
+    var below = H - (anchor.bottom + gap) - pad, above = anchor.top - gap - pad;
+    var cap = Math.min(560, H - 2 * pad);
+    if (!side) side = below >= Math.min(EXPECTED_H, cap) ? 'below' : (above > below ? 'above' : 'below');
+    var room = side === 'below' ? below : above;
+    card.el.style.maxHeight = Math.min(cap, Math.max(room, MIN_H)) + 'px';
+    var h = card.el.offsetHeight;
+    var top = side === 'below' ? anchor.bottom + gap : anchor.top - gap - h;
+    card.el.style.top = Math.max(pad, Math.min(top, H - h - pad)) + 'px';
+  }
+
+  function bindDrag(c) {
+    var startX, startY, ox, oy, moved = false, id = null;
+    c.el.addEventListener('pointerdown', function (e) {
+      var head = e.target.closest('[data-drag]');
+      if (!head || e.target.closest('button,input,select,.dt-srctext') || e.button !== 0) return;
+      id = e.pointerId; moved = false;
+      startX = e.clientX; startY = e.clientY;
+      ox = c.el.offsetLeft; oy = c.el.offsetTop;
+      head.setPointerCapture(id);
+    });
+    c.el.addEventListener('pointermove', function (e) {
+      if (id !== e.pointerId) return;
+      var dx = e.clientX - startX, dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 4) return;
+      if (!moved) { moved = true; manual = true; c.el.classList.add('is-dragging'); if (!c.pinned) c.setPinned(true); }
+      var W = stage.clientWidth, H = stage.clientHeight;
+      c.el.style.left = Math.min(Math.max(ox + dx, 4), W - c.el.offsetWidth - 4) + 'px';
+      c.el.style.top = Math.min(Math.max(oy + dy, 4), H - 40) + 'px';
+    });
+    var end = function (e) { if (id !== e.pointerId) return; id = null; c.el.classList.remove('is-dragging'); };
+    c.el.addEventListener('pointerup', end);
+    c.el.addEventListener('pointercancel', end);
+  }
+
+  function selectionInfo(e) {
+    var sel = window.getSelection();
+    var text = sel ? sel.toString().trim() : '';
+    if (!text || text.length > 1000 || !/[A-Za-z]/.test(text) || !sel.rangeCount) return null;
+    var r = rel(sel.getRangeAt(0).getBoundingClientRect());
+    var s = stageBox();
+    return { text: text, anchor: { x: (e ? e.clientX - s.left : r.right), y: (e ? e.clientY - s.top : r.bottom), top: r.top, bottom: r.bottom } };
+  }
+
+  article.addEventListener('mouseup', function (e) {
+    setTimeout(function () {
+      var info = selectionInfo(e);
+      if (!info) return;
+      if (card && card.pinned && !card.el.hidden) { card.text = info.text; card.setText(info.text); return; } // ghim: cập nhật tại chỗ
+      anchor = info.anchor;
+      closeCard();
+      showFab(info.text);
+    }, 0);
+  });
+
+  document.addEventListener('mousedown', function (e) {
+    if (fab && fab.contains(e.target)) return;
+    if (card && card.el.contains(e.target)) return;
+    if (e.target instanceof Element && e.target.closest('.presets')) return;
+    hideFab();
+    if (card && !card.pinned) closeCard();
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    var inCard = card && card.el.contains(document.activeElement);
+    if (e.key === 'Escape') {
+      hideFab();
+      if (card && (!card.pinned || inCard)) closeCard();
+      return;
+    }
+    if (!inCard) hideFab();                // gõ phím ở app khác -> ẩn biểu tượng
+  });
+  stage.addEventListener('wheel', function (e) { if (!(card && card.el.contains(e.target))) hideFab(); }, { passive: true });
+
+  /* ---- Trạng thái dựng sẵn (?state=… hoặc nút phía trên sân) */
+  function rangeOf(str) {
+    var walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT), n;
+    var full = '', nodes = [];
+    while ((n = walker.nextNode())) { nodes.push({ n: n, at: full.length }); full += n.data; }
+    var i = full.indexOf(str);
+    if (i < 0) return null;
+    var r = document.createRange();
+    var put = function (pos, isEnd) {
+      for (var k = nodes.length - 1; k >= 0; k--) {
+        if (nodes[k].at <= pos) { (isEnd ? r.setEnd : r.setStart).call(r, nodes[k].n, pos - nodes[k].at); return; }
+      }
+    };
+    put(i, false); put(i + str.length, true);
+    return r;
+  }
+  function selectStr(str) {
+    var r = rangeOf(str);
+    var sel = window.getSelection(); sel.removeAllRanges(); if (r) sel.addRange(r);
+    var b = rel(r.getBoundingClientRect());
+    anchor = { x: b.right, y: b.bottom - 4, top: b.top, bottom: b.bottom };
+  }
+
+  var S2 = SENTS[1][0];
+  function preset(name) {
+    hideFab(); closeCard();
+    window.getSelection().removeAllRanges();
+    Array.prototype.forEach.call(document.querySelectorAll('.presets button'), function (b) {
+      b.classList.toggle('is-active', b.getAttribute('data-preset') === (name || ''));
+    });
+    var url = new URL(location.href);
+    if (name) url.searchParams.set('state', name); else url.searchParams.delete('state');
+    history.replaceState(null, '', url);
+    if (!name) return;
+    if (name === 'icon') { selectStr('compound'); showFab('compound', true); return; }
+    var text = { word: 'compound', sentence: S2, loading: 'compound', offline: 'setback', pinned: 'adapt' }[name];
+    selectStr(text);
+    var sim = { word: 'instant', sentence: 'instant', loading: 'loading', offline: 'offline-static', pinned: 'instant' }[name];
+    prepareCard(text, sim, name === 'pinned' ? { pinned: true, pick: 'thích ứng', saved: true } : null);
+    openCard();
+    if (name === 'pinned') {
+      manual = true;
+      card.el.style.maxHeight = Math.min(560, stage.clientHeight - 64) + 'px';
+      card.el.style.left = (stage.clientWidth - card.el.offsetWidth - 26) + 'px';
+      card.el.style.top = '56px';
+    }
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.presets button'), function (b) {
+    b.addEventListener('click', function () { preset(b.getAttribute('data-preset')); });
+  });
+
+  /* ================================================================ BỘ SƯU TẬP */
+  var gal = $('#gallery');
+  function item(title, desc, fill, theme) {
+    var f = document.createElement('figure');
+    f.className = 'g-item';
+    f.innerHTML = '<div class="g-canvas"' + (theme ? ' data-theme="' + theme + '"' : '') + '></div><figcaption><b>' + title + '</b>' + desc + '</figcaption>';
+    gal.appendChild(f);
+    fill($('.g-canvas', f));
+    return f;
+  }
+  function staticCard(host, text, sim, pre) {
+    var c = new Card({ host: host, static: true, sim: sim, onToast: function () {}, onClose: function () {} });
+    c.setText(text, pre);
+    return c;
+  }
+
+  item('Hiện tại (để so sánh)', 'Bật ngay mỗi lần bôi chữ · một nguồn nghĩa trong ô sửa · cửa sổ cố định 360×300 luôn đặt dưới con trỏ · không có nghe, sao chép, ghim.', function (h) {
+    h.innerHTML = '<div class="old"><span class="x">✕</span><div class="w">compound <span>/ˈkɒmpaʊnd/</span></div>' +
+      '<div class="chips"><span class="on">n</span><span>v</span><span>adj</span></div>' +
+      '<div class="ta">hợp chất, khu nhà, từ ghép</div><div class="sel">IELTS Core 3000 ▾</div><div class="b">+ Lưu vào bộ từ</div></div>';
+  });
+  item('Biểu tượng', 'Bôi chữ xong chỉ hiện nút 32px cạnh điểm nhả chuột. Rê chuột vào: vòng chạy 250ms rồi mở thẻ (bên phải). Tự ẩn sau 4 giây, khi gõ phím hoặc cuộn.', function (h) {
+    h.innerHTML = '<div class="g-snip">' +
+      '<div class="g-line">…build small habits that <mark>compound</mark> over time.<span class="fab-a"></span></div>' +
+      '<div class="g-line">…build small habits that <mark>compound</mark> over time.<span class="fab-b"></span></div>' +
+      '<span class="g-cap">Trên: vừa bôi xong · Dưới: đang rê chuột (sắp mở thẻ)</span></div>';
+    [['.fab-a', false], ['.fab-b', true]].forEach(function (p) {
+      var slot = $(p[0], h), line = slot.parentNode, mk = $('mark', line), b = makeFab(line);
+      // Cạnh điểm nhả chuột: ngay sau chữ vừa bôi, hơi thấp xuống
+      b.style.left = (mk.offsetLeft + mk.offsetWidth + 6) + 'px';
+      b.style.top = (mk.offsetTop + mk.offsetHeight + 2) + 'px';
+      if (p[1]) b.classList.add('is-arming');
+      slot.remove();
+    });
+  });
+  item('Từ đơn — đủ 3 nguồn', 'Từ điển offline có ngay; Google Dịch và Anh–Anh tải song song. Chip từ loại lọc chung; bấm một nghĩa để đổ vào ô Nghĩa lưu.', function (h) {
+    staticCard(h, 'compound', 'instant');
+  });
+  item('Câu', 'Câu gốc tối đa 3 dòng (bấm xem hết) + nút Nghe. Bản dịch chữ lớn; khối Nghĩa từng từ (offline) để soi từng chữ.', function (h) {
+    staticCard(h, S2, 'instant');
+  });
+  item('Đang tải', 'Mỗi khối một trạng thái: khối offline đã xong trong khi hai khối online vẫn đang tra. Thẻ giữ nguyên cạnh trên, chỉ giãn xuống.', function (h) {
+    staticCard(h, 'compound', 'loading');
+  });
+  item('Mất mạng', 'Khối offline vẫn dùng được và lưu được; khối online báo lỗi riêng, có nút Thử lại.', function (h) {
+    staticCard(h, 'setback', 'offline-static');
+  });
+  item('Không có nghĩa', 'Chữ gõ sai / tên riêng: khối trống tự gập và mờ đi, báo đúng lý do thay vì “kiểm tra mạng”.', function (h) {
+    staticCard(h, 'recieve', 'instant');
+  });
+  item('Đã ghim + đã lưu', 'Viền nhấn cho biết thẻ đang ghim: bấm ra ngoài không đóng, bôi chữ khác thì thẻ cập nhật tại chỗ. Nghĩa đã chọn được tô; nút Lưu đổi thành Đã lưu.', function (h) {
+    staticCard(h, 'adapt', 'instant', { pinned: true, pick: 'thích ứng', saved: true });
+  });
+  var flip = item('Chủ đề ngược với trang', 'Thẻ theo chủ đề Sáng/Tối của EngMaster (đọc lại mỗi lần hiện), không theo app bên dưới.', function (h) {
+    staticCard(h, 'capacity', 'instant');
+  });
+  function syncFlip() {
+    var t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    $('.g-canvas', flip).setAttribute('data-theme', t);
+  }
+  new MutationObserver(syncFlip).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  /* ================================================================ KHỞI ĐỘNG */
+  var q = new URLSearchParams(location.search);
+  if (q.get('theme') === 'dark' || q.get('theme') === 'light') window.EMTheme.apply(q.get('theme'));
+  syncFlip();
+  var initial = q.get('state') || '';
+  function boot() {
+    preset(initial);
+    if (initial) document.getElementById('thu').scrollIntoView({ block: 'start' });
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(boot); else boot();
+})();
+</script>
+</body>
+</html>
