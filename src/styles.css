@@ -1969,6 +1969,46 @@ textarea::placeholder {
   font-size: 0.7rem;
   color: var(--muted);
 }
+/* Lưu nhanh: 2–3 bộ từ hay dùng, bấm là lưu (QuickDecks.tsx) */
+.quick-decks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.quick-decks > span {
+  width: 100%;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.quick-decks > button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.28rem 0.7rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.quick-decks > button:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.quick-decks > button:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+.quick-decks > button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 /* Dropdown chọn bộ từ trong popup dịch */
 .tp-deck {
   width: 100%;

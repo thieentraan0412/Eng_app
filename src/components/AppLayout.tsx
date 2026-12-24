@@ -6,6 +6,7 @@ import WindowBar from './WindowBar'
 import { useWindowChrome } from '../contexts/WindowChromeContext'
 import { isDesktop } from '../platform'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
+import { rememberDeck } from '../services/recentDecks'
 import { translate, translateOnline } from '../services/translation'
 import { fetchEnrichment, searchSentences, shortPos } from '../services/enrich'
 import { track, useStudyTime } from '../services/studyTracker'
@@ -243,7 +244,7 @@ export default function AppLayout() {
       example: examples.length ? examples.join('\n') : undefined,
     })
     track.newWords(1) // đếm vào study_stats: +1 từ mới (lưu nhanh khi bôi dịch)
-    localStorage.setItem('last_deck_id', deck.id) // nhớ bộ gần nhất cho lần sau
+    rememberDeck(deck.id) // nhớ bộ gần nhất cho lần sau
   }
 
   // Đồng bộ trạng thái tính năng "Dịch nhanh toàn màn hình" theo cài đặt đã lưu,

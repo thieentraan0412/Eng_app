@@ -111,11 +111,12 @@ export interface EngMasterApi {
   onDesktopTranslateText: (cb: (state: DesktopTranslateState) => void) => () => void
   requestDesktopText: () => Promise<DesktopTranslateState>
   setDesktopHover: (interactive: boolean) => Promise<boolean>
-  expandDesktopTranslate: () => Promise<{ maxHeight: number } | null>
+  expandDesktopTranslate: () => Promise<{ maxHeight: number; saveKeys: string[] } | null>
   resizeDesktopTranslate: (height: number) => Promise<boolean>
   pinDesktopTranslate: (on: boolean) => Promise<boolean>
   dragDesktopTranslate: (phase: 'start' | 'move' | 'end') => void
   onDesktopTranslatePinned: (cb: (on: boolean) => void) => () => void
+  onDesktopTranslateSaveKey: (cb: (index: number) => void) => () => void
   onDesktopTranslateLayout: (cb: (layout: { maxHeight: number }) => void) => () => void
   copyDesktopText: (text: string) => Promise<boolean>
   openInQuickTranslate: (text: string) => Promise<boolean>

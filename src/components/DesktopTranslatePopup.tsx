@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
@@ -21,6 +22,8 @@ import {
 } from '../services/translation'
 import { lookupWordDetails, posLabelVi, type DictionaryPosGroup } from '../services/dictionaryDetails'
 import { shortPos } from '../services/enrich'
+import { foldQuery } from '../services/docSearch'
+import { quickDecks, rememberDeck } from '../services/recentDecks'
 import { speak, stopSpeaking, ttsSupported } from '../services/tts'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
 import type { DesktopTranslateState } from '../vite-env'
@@ -183,6 +186,7 @@ function Translator({ initial }: { initial: DesktopTranslateState }) {
   const [pinned, setPinned] = useState(initial.pinned)
   const [maxH, setMaxH] = useState(initial.maxHeight || 560)
   const [prefetch, setPrefetch] = useState(false)
+  const [saveKeys, setSaveKeys] = useState<string[]>([]) // Alt+số mà main giữ được
   const src = useSources(text, prefetch || mode !== 'icon')
 
   // Main tự ghim khi người dùng kéo thẻ; kéo tới chỗ mới thì đổi chiều cao tối đa
@@ -200,6 +204,7 @@ function Translator({ initial }: { initial: DesktopTranslateState }) {
     const r = await window.api.expandDesktopTranslate()
     if (!r) return // biểu tượng đã bị ẩn trong lúc chờ
     setMaxH(r.maxHeight)
+    setSaveKeys(r.saveKeys)
     setMode('card')
   }, [])
 
@@ -211,6 +216,7 @@ function Translator({ initial }: { initial: DesktopTranslateState }) {
       src={src}
       pinned={pinned}
       maxH={maxH}
+      saveKeys={saveKeys}
       onPin={(on) => {
         setPinned(on)
         void window.api.pinDesktopTranslate(on)
@@ -263,12 +269,14 @@ function TranslateCard({
   src,
   pinned,
   maxH,
+  saveKeys,
   onPin,
 }: {
   text: string
   src: Sources
   pinned: boolean
   maxH: number
+  saveKeys: string[]
   onPin: (on: boolean) => void
 }) {
   const cardRef = useRef<HTMLDivElement>(null)
@@ -288,6 +296,7 @@ function TranslateCard({
   const [forceOpen, setForceOpen] = useState<Partial<Record<SourceId, boolean>>>({})
   const [decks, setDecks] = useState<Deck[]>([])
   const [deckId, setDeckId] = useState('')
+  const [quick, setQuick] = useState<Deck[]>([]) // chốt lúc mở thẻ, không đảo chỗ khi đang bấm
 
   // Ô Nghĩa lưu mặc định: từ điển offline có ngay thì lấy; không thì chờ Google
   useEffect(() => {
@@ -302,6 +311,7 @@ function TranslateCard({
     CloudApi.listDecks()
       .then((ds) => {
         setDecks(ds)
+        setQuick(quickDecks(ds))
         setDeckId((cur) => {
           if (cur && ds.some((d) => d.id === cur)) return cur
           const last = localStorage.getItem('last_deck_id')
@@ -387,16 +397,28 @@ function TranslateCard({
     localStorage.setItem(SECTIONS_KEY, JSON.stringify(next))
   }
 
-  const save = () => {
+  // target: bấm nút Lưu nhanh -> lưu thẳng vào bộ đó, ô chọn bộ đổi theo
+  const save = (target = deckId) => {
     const meaning = vi.trim()
     if (!meaning || saved) return
     window.api.saveDesktopTranslate(
       { word: headword, meaning, phonetic: isWord ? src.phonetic : undefined, pos: activePos },
-      deckId || undefined,
+      target || undefined,
     )
-    if (deckId) localStorage.setItem('last_deck_id', deckId) // nhớ bộ gần nhất
+    if (target) {
+      rememberDeck(target)
+      setDeckId(target)
+    }
     setSaved(true)
   }
+
+  // Alt+1/2/3 (main báo sang, thẻ không cần focus). Giữ bản mới nhất của hàm lưu
+  // trong ref để chỉ đăng ký nghe một lần.
+  const saveKeyRef = useRef<(index: number) => void>(() => {})
+  saveKeyRef.current = (index) => {
+    if (quick[index]) save(quick[index].id)
+  }
+  useEffect(() => window.api.onDesktopTranslateSaveKey((i) => saveKeyRef.current(i)), [])
 
   const copy = async () => {
     if (!vi.trim()) return
@@ -775,22 +797,41 @@ function TranslateCard({
               }}
             />
           </label>
+          {/* Chỉ có 1 bộ thì nút Lưu là đủ. Lưu xong, hàng này báo đã vào bộ nào —
+              bấm nhầm nút là thấy ngay. */}
+          {quick.length > 1 && (
+            <div className="dt-quick" role="group" aria-label="Lưu nhanh vào bộ từ">
+              {saved ? (
+                <p className="dt-quick-done" role="status">
+                  <Icon name="check" />
+                  <span>Đã lưu vào {decks.find((d) => d.id === deckId)?.name}</span>
+                </p>
+              ) : (
+                <>
+                  <span className="dt-quick-label">{saveKeys.length > 0 ? 'Lưu Alt +' : 'Lưu nhanh'}</span>
+                  {quick.map((d, i) => {
+                    const hasKey = saveKeys.includes(`Alt+${i + 1}`)
+                    return (
+                      <button
+                        type="button"
+                        key={d.id}
+                        className="dt-chip"
+                        disabled={!vi.trim()}
+                        onClick={() => save(d.id)}
+                        title={`Lưu ngay vào “${d.name}”${hasKey ? ` (Alt+${i + 1})` : ''}`}
+                      >
+                        {hasKey && <kbd>{i + 1}</kbd>}
+                        <span>{d.name}</span>
+                      </button>
+                    )
+                  })}
+                </>
+              )}
+            </div>
+          )}
           <div className="dt-row">
             {decks.length > 0 && (
-              <select
-                className="dt-deck"
-                value={deckId}
-                disabled={saved}
-                onChange={(e) => setDeckId(e.target.value)}
-                aria-label="Bộ từ để lưu vào"
-                title="Chọn bộ từ để lưu vào"
-              >
-                {decks.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
+              <DeckPicker decks={decks} value={deckId} disabled={saved} onChange={setDeckId} />
             )}
             <button
               type="button"
@@ -805,7 +846,7 @@ function TranslateCard({
             <button
               type="button"
               className={saved ? 'dt-save is-saved' : 'dt-save'}
-              onClick={save}
+              onClick={() => save()}
               disabled={!vi.trim()}
               title={saved ? 'Đã lưu vào bộ từ' : 'Lưu vào bộ từ đã chọn (Enter)'}
             >
@@ -816,6 +857,141 @@ function TranslateCard({
         </footer>
       </div>
     </div>
+  )
+}
+
+// Chọn bộ từ — danh sách vẽ NGAY TRONG thẻ, không dùng <select>: danh sách của
+// <select> là cửa sổ riêng của hệ điều hành, thò ra ngoài cửa sổ thẻ. Bấm vào đó
+// hook chuột toàn cục tưởng là bấm ra ngoài và đóng luôn thẻ.
+function DeckPicker({
+  decks,
+  value,
+  disabled,
+  onChange,
+}: {
+  decks: Deck[]
+  value: string
+  disabled: boolean
+  onChange: (id: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const [query, setQuery] = useState('')
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const current = decks.find((d) => d.id === value)
+
+  // Gõ không dấu vẫn ra ("so dem" -> "Số đếm"); nhiều chữ thì phải khớp đủ
+  const shown = useMemo(() => {
+    const words = foldQuery(query).split(' ').filter(Boolean)
+    if (words.length === 0) return decks
+    return decks.filter((d) => {
+      const name = foldQuery(d.name)
+      return words.every((w) => name.includes(w))
+    })
+  }, [decks, query])
+
+  useEffect(() => {
+    if (open) listRef.current?.children[active]?.scrollIntoView({ block: 'nearest' })
+  }, [open, active, shown])
+
+  const show = () => {
+    setQuery('')
+    setActive(Math.max(0, decks.findIndex((d) => d.id === value)))
+    setOpen(true)
+  }
+  const close = () => {
+    setOpen(false)
+    btnRef.current?.focus()
+  }
+  const choose = (i: number) => {
+    if (!shown[i]) return // không có bộ nào khớp -> giữ nguyên ô tìm
+    onChange(shown[i].id)
+    close()
+  }
+
+  const onSearchKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return // bộ gõ tiếng Việt đang ghép chữ
+    const last = Math.max(0, shown.length - 1)
+    if (e.key === 'Escape') {
+      e.stopPropagation() // chỉ đóng danh sách, không đóng thẻ
+      close()
+    } else if (e.key === 'ArrowDown') setActive((n) => Math.min(last, n + 1))
+    else if (e.key === 'ArrowUp') setActive((n) => Math.max(0, n - 1))
+    else if (e.key === 'Enter') choose(active)
+    else return
+    e.preventDefault()
+  }
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className="dt-deck"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Bộ từ để lưu vào: ${current?.name ?? 'chưa chọn'}`}
+        title="Chọn bộ từ để lưu vào"
+        disabled={disabled}
+        // Đang mở: đừng để ô tìm mất focus (tự đóng) rồi click lại mở ra lần nữa
+        onMouseDown={(e) => open && e.preventDefault()}
+        onClick={() => (open ? close() : show())}
+        onKeyDown={(e) => {
+          if (open || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return
+          e.preventDefault()
+          show()
+        }}
+      >
+        <span>{current?.name ?? 'Chọn bộ từ'}</span>
+        <Icon name="down" className="dt-chev" />
+      </button>
+      {open && (
+        <div
+          className="dt-deck-panel"
+          // Bấm vào danh sách vẫn giữ focus ở ô tìm để không tự đóng
+          onMouseDown={(e) => {
+            if (!(e.target instanceof HTMLInputElement)) e.preventDefault()
+          }}
+        >
+          <div ref={listRef} id="dt-deck-list" className="dt-deck-list" role="listbox" aria-label="Bộ từ">
+            {shown.map((d, i) => (
+              <div
+                key={d.id}
+                id={`dt-deck-${i}`}
+                role="option"
+                aria-selected={d.id === value}
+                className={i === active ? 'dt-deck-opt is-active' : 'dt-deck-opt'}
+                onMouseMove={() => setActive(i)}
+                onClick={() => choose(i)}
+              >
+                <span>{d.name}</span>
+                {d.id === value && <Icon name="check" />}
+              </div>
+            ))}
+          </div>
+          {shown.length === 0 && <p className="dt-empty">Không có bộ nào khớp.</p>}
+          {/* Ô tìm nằm DƯỚI, sát nút: lọc bớt thì danh sách co lại mà ô không nhảy chỗ */}
+          <input
+            className="dt-input dt-deck-search"
+            autoFocus
+            role="combobox"
+            aria-expanded
+            aria-controls="dt-deck-list"
+            aria-activedescendant={shown[active] ? `dt-deck-${active}` : undefined}
+            aria-label="Tìm bộ từ"
+            placeholder="Gõ để tìm bộ từ"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setActive(0)
+            }}
+            onKeyDown={onSearchKeyDown}
+            onBlur={() => setOpen(false)}
+          />
+        </div>
+      )}
+    </>
   )
 }
 

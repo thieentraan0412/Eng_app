@@ -95,6 +95,7 @@ body.popup-body {
 
 /* ------------------------------------------------------------ Thẻ */
 .dt-card {
+  position: relative; /* neo danh sách bộ từ (.dt-deck-list) */
   width: 400px; /* = CARD_W */
   display: flex;
   flex-direction: column;
@@ -646,8 +647,62 @@ body.popup-body {
 body.popup-body .dt-root input.dt-input {
   font-size: 13.5px !important;
 }
-body.popup-body .dt-root select.dt-deck {
-  font-size: 12.5px !important;
+/* Lưu nhanh: các bộ vừa dùng, luôn đúng một hàng — tên dài thì cắt bớt */
+.dt-quick {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  min-width: 0;
+}
+.dt-quick-label {
+  flex: 0 0 auto;
+  margin-right: 1px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.dt-quick .dt-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 7px;
+  gap: 4px;
+}
+.dt-quick .dt-chip kbd {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--primary);
+}
+.dt-quick .dt-chip:hover:not(:disabled) {
+  border-color: var(--dt-accent-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.dt-quick .dt-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.dt-quick .dt-chip > span,
+.dt-quick-done > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dt-quick-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--dt-ok);
 }
 .dt-row {
   display: flex;
@@ -657,6 +712,10 @@ body.popup-body .dt-root select.dt-deck {
 .dt-deck {
   flex: 1 1 auto;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
   height: 30px;
   padding: 0 8px;
   border: 1px solid var(--border-strong);
@@ -667,7 +726,61 @@ body.popup-body .dt-root select.dt-deck {
   font-size: 12.5px;
   cursor: pointer;
 }
-.dt-deck:focus {
+.dt-deck > span,
+.dt-deck-opt > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Mở lên trên, đè lên phần nghĩa; luôn nằm gọn trong thẻ nên không bị cửa sổ cắt */
+.dt-deck-panel {
+  position: absolute;
+  z-index: 2;
+  left: 14px;
+  right: 12px;
+  bottom: 46px; /* đệm chân thẻ 12 + nút 30 + khe 4 */
+  max-height: min(260px, calc(100% - 54px));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--dt-shadow);
+}
+.dt-deck-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dt-deck-panel .dt-empty {
+  padding: 5px 8px;
+}
+.dt-input.dt-deck-search {
+  flex: 0 0 auto;
+  height: 30px;
+  border-radius: 6px;
+}
+.dt-deck-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.dt-deck-opt.is-active {
+  background: var(--surface-hover);
+}
+.dt-deck-opt[aria-selected='true'] {
+  color: var(--primary);
+  font-weight: 600;
+}
+.dt-deck:focus-visible {
   outline: none;
   box-shadow: var(--ring);
 }

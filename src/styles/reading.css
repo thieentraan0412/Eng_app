@@ -1343,6 +1343,9 @@ button.read-card-hint:hover {
   font-size: 12.5px;
   line-height: 1.5;
 }
+.read-save-panel .quick-decks {
+  margin-top: 8px;
+}
 .read-save-actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(142px, 1.05fr);

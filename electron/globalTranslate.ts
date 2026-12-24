@@ -1,4 +1,4 @@
-import { BrowserWindow, clipboard, screen, ipcMain } from 'electron'
+import { BrowserWindow, clipboard, globalShortcut, screen, ipcMain } from 'electron'
 import path from 'node:path'
 
 const DEBUG = false // bật log chẩn đoán ra stdout của main process
@@ -259,6 +259,7 @@ function ensurePopup(): BrowserWindow {
   popupWin.on('closed', () => {
     popupWin = null
     mode = 'hidden'
+    releaseSaveKeys()
     pinned = false
   })
   return popupWin
@@ -297,6 +298,7 @@ function showIcon(text: string) {
   const win = ensurePopup()
   currentText = text // để renderer hỏi lại khi vừa mount (tránh rớt tin lần đầu)
   mode = 'icon'
+  releaseSaveKeys()
   pinned = false
   manualPos = false
   hovered = false
@@ -323,16 +325,44 @@ function showIcon(text: string) {
   log('hiện biểu tượng tại', JSON.stringify(iconAt))
 }
 
+// Alt+1/2/3 = lưu vào bộ thứ 1/2/3 của hàng "Lưu nhanh". Thẻ hiện mà không giành
+// focus nên phải dùng phím tắt toàn cục; chỉ giữ phím TRONG LÚC thẻ mở để không
+// chiếm Alt+số của ứng dụng khác.
+const SAVE_KEYS = ['Alt+1', 'Alt+2', 'Alt+3']
+let heldSaveKeys: string[] = []
+
+function holdSaveKeys() {
+  releaseSaveKeys()
+  heldSaveKeys = SAVE_KEYS.filter((key, i) => {
+    try {
+      // Đã là phím tắt khác của EngMaster / bị ứng dụng khác chiếm -> bỏ qua phím này
+      if (globalShortcut.isRegistered(key)) return false
+      return globalShortcut.register(key, () => {
+        if (mode === 'card' && popupWin && !popupWin.isDestroyed())
+          popupWin.webContents.send('desktop-translate:save-key', i)
+      })
+    } catch {
+      return false
+    }
+  })
+}
+
+function releaseSaveKeys() {
+  for (const key of heldSaveKeys) globalShortcut.unregister(key)
+  heldSaveKeys = []
+}
+
 let cardLeft = 0
 
 // Bước 2: biểu tượng -> thẻ. Chọn phía đặt thẻ MỘT LẦN theo chiều cao dự kiến
 // (không theo chiều cao lúc còn đang tải), rồi giới hạn chiều cao thẻ trong phần
 // trống của phía đó: thẻ giãn ra vẫn không bao giờ đè lên chữ đang bôi.
-function expandCard(): { maxHeight: number } | null {
+function expandCard(): { maxHeight: number; saveKeys: string[] } | null {
   const win = popupWin
   if (!win || win.isDestroyed() || mode !== 'icon') return null
   clearIconTimer()
   mode = 'card'
+  holdSaveKeys()
   manualPos = false
   const area = workAreaAt({ x: anchor.x, y: anchor.bottom })
   const below = area.y + area.height - SCREEN_PAD - (anchor.bottom + CARD_GAP)
@@ -349,7 +379,7 @@ function expandCard(): { maxHeight: number } | null {
     ) - CARD_MARGIN,
   )
   placeCard(Math.min(cardMaxH, 260)) // chiều cao tạm — renderer đo xong sẽ báo lại
-  return { maxHeight: cardMaxH }
+  return { maxHeight: cardMaxH, saveKeys: [...heldSaveKeys] }
 }
 
 // Đặt cửa sổ thẻ theo chiều cao thật renderer đo được. Phía dưới: mép trên đứng
@@ -381,6 +411,7 @@ function hidePopup(): boolean {
   const wasVisible = !!popupWin && !popupWin.isDestroyed() && popupWin.isVisible()
   const wasActive = mode !== 'hidden'
   mode = 'hidden'
+  releaseSaveKeys()
   pinned = false
   manualPos = false
   hovered = false
@@ -486,7 +517,8 @@ function attachListeners(hook: Uiohook) {
     if (Date.now() < ignoreKeysUntil) return
     if (e.keycode === 1) {
       // Esc ở app khác: thẻ đang ghim thì giữ (chỉ đóng bằng nút Đóng / Esc trong thẻ)
-      if (mode === 'card' && pinned) return
+      // Thẻ đang giữ focus: để renderer tự xử lý (Esc có thể chỉ đóng danh sách bộ từ)
+      if (mode === 'card' && (pinned || popupWin?.isFocused())) return
       hidePopup()
       return
     }

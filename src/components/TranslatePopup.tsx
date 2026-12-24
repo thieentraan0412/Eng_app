@@ -11,6 +11,8 @@ import {
 } from '../services/translation'
 import { shortPos } from '../services/enrich'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
+import { quickDecks } from '../services/recentDecks'
+import QuickDecks from './QuickDecks'
 
 interface PopupState {
   x: number
@@ -45,6 +47,11 @@ export default function TranslatePopup({ onSave }: Props) {
   const [popup, setPopup] = useState<PopupState | null>(null)
   const [view, setView] = useState<View>(null)
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState(false)
+  const [quick, setQuick] = useState<Deck[]>([]) // bộ hay dùng cho hàng Lưu nhanh
+  const popupNow = useRef<PopupState | null>(null) // popup hiện tại, để biết lượt lưu cũ đã lỗi thời
+  popupNow.current = popup
   const [decks, setDecks] = useState<Deck[]>([])
   const [deckId, setDeckId] = useState('')
   // Nghĩa tiếng Việt SỬA ĐƯỢC trước khi lưu (khởi tạo từ kết quả dịch)
@@ -84,6 +91,7 @@ export default function TranslatePopup({ onSave }: Props) {
     CloudApi.listDecks()
       .then((ds) => {
         setDecks(ds)
+        setQuick(quickDecks(ds))
         setDeckId((cur) => {
           if (cur && ds.some((d) => d.id === cur)) return cur
           const last = localStorage.getItem('last_deck_id')
@@ -134,6 +142,8 @@ export default function TranslatePopup({ onSave }: Props) {
       // trước đây chỗ này luôn ra "Không dịch được (cần kết nối mạng)".
       if (!/[A-Za-z]/.test(text) || hasVietnameseMarks(text)) return
       setSaved(false)
+      setSaving(false)
+      setSaveError(false)
       setPopup({ x, top, bottom, text })
     }
 
@@ -219,18 +229,32 @@ export default function TranslatePopup({ onSave }: Props) {
     setSaved(false)
   }
 
-  const handleSave = async () => {
+  // target: bấm nút Lưu nhanh -> lưu thẳng vào bộ đó, ô chọn bộ đổi theo
+  const handleSave = async (target = deckId) => {
+    if (saving || saved) return
     // Lưu nghĩa người dùng đã chỉnh; bỏ trống -> dùng nghĩa dịch gốc
     const meaning = vi.trim() || (view.kind === 'word' || view.kind === 'online' ? view.vi : '')
-    if (view.kind === 'word') {
-      await onSave(
-        { word: view.word, meaning, phonetic: view.phonetic, pos: activePos },
-        deckId || undefined,
-      )
-    } else if (view.kind === 'online') {
-      await onSave({ word: view.text, meaning, pos: activePos }, deckId || undefined)
+    setDeckId(target)
+    setSaving(true)
+    setSaveError(false)
+    let ok = true
+    try {
+      if (view.kind === 'word') {
+        await onSave(
+          { word: view.word, meaning, phonetic: view.phonetic, pos: activePos },
+          target || undefined,
+        )
+      } else if (view.kind === 'online') {
+        await onSave({ word: view.text, meaning, pos: activePos }, target || undefined)
+      }
+    } catch {
+      ok = false
     }
-    setSaved(true)
+    // Đã bôi chữ khác trong lúc chờ -> đừng báo "Đã lưu" cho chữ mới
+    if (popupNow.current !== popup) return
+    setSaving(false)
+    setSaved(ok)
+    setSaveError(!ok)
   }
 
   const canSave = view.kind === 'word' || view.kind === 'online'
@@ -321,11 +345,12 @@ export default function TranslatePopup({ onSave }: Props) {
 
       {canSave && (
         <>
+          {!saved && <QuickDecks decks={quick} disabled={saving} onPick={(id) => void handleSave(id)} />}
           {decks.length > 0 && (
             <select
               className="tp-deck"
               value={deckId}
-              disabled={saved}
+              disabled={saved || saving}
               onMouseDown={(e) => e.stopPropagation()}
               onChange={(e) => setDeckId(e.target.value)}
               title="Chọn bộ từ để lưu vào"
@@ -337,9 +362,14 @@ export default function TranslatePopup({ onSave }: Props) {
               ))}
             </select>
           )}
-          <button className="btn small full" onClick={handleSave} disabled={saved}>
-            {saved ? '✓ Đã lưu' : '➕ Lưu vào bộ từ'}
+          <button className="btn small full" onClick={() => void handleSave()} disabled={saved || saving}>
+            {saved ? '✓ Đã lưu' : saving ? 'Đang lưu…' : '➕ Lưu vào bộ từ'}
           </button>
+          {saveError && (
+            <div className="tp-vi tp-empty" role="alert">
+              Không lưu được. Kiểm tra mạng rồi thử lại.
+            </div>
+          )}
         </>
       )}
     </div>

@@ -146,7 +146,7 @@ contextBridge.exposeInMainWorld('api', {
   setDesktopHover: (interactive: boolean): Promise<boolean> =>
     ipcRenderer.invoke('desktop-translate:hover', interactive),
   // (Cửa sổ popup) Biểu tượng -> thẻ; trả về chiều cao tối đa của thẻ (null nếu không còn biểu tượng)
-  expandDesktopTranslate: (): Promise<{ maxHeight: number } | null> =>
+  expandDesktopTranslate: (): Promise<{ maxHeight: number; saveKeys: string[] } | null> =>
     ipcRenderer.invoke('desktop-translate:expand'),
   // (Cửa sổ popup) Báo chiều cao thật của thẻ để main đặt cửa sổ cho vừa
   resizeDesktopTranslate: (height: number): Promise<boolean> =>
@@ -162,6 +162,12 @@ contextBridge.exposeInMainWorld('api', {
     const h = (_e: IpcRendererEvent, on: boolean) => cb(on)
     ipcRenderer.on('desktop-translate:pinned', h)
     return () => ipcRenderer.removeListener('desktop-translate:pinned', h)
+  },
+  // (Cửa sổ popup) Alt+1/2/3 khi thẻ đang mở -> lưu vào bộ thứ index của hàng Lưu nhanh
+  onDesktopTranslateSaveKey: (cb: (index: number) => void): (() => void) => {
+    const h = (_e: IpcRendererEvent, index: number) => cb(index)
+    ipcRenderer.on('desktop-translate:save-key', h)
+    return () => ipcRenderer.removeListener('desktop-translate:save-key', h)
   },
   // (Cửa sổ popup) Thẻ được kéo tới chỗ mới -> chiều cao tối đa mới
   onDesktopTranslateLayout: (cb: (layout: { maxHeight: number }) => void): (() => void) => {

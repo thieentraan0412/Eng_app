@@ -5,6 +5,8 @@ import {
   type Reading,
   type ReadingHighlight,
 } from '../services/cloud/CloudApiClient'
+import { quickDecks } from '../services/recentDecks'
+import QuickDecks from '../components/QuickDecks'
 import { applyEnglishVoice, speak, ttsSupported } from '../services/tts'
 import { isSingleWord, translate, translateOnline } from '../services/translation'
 import {
@@ -580,9 +582,11 @@ function ReadingViewer({
     update: (current: SavedReadingWord[]) => SavedReadingWord[],
   ) => setSavedInReading(update)
 
-  const saveLookupWord = async () => {
+  // target: bấm nút Lưu nhanh -> lưu thẳng vào bộ đó, ô chọn bộ đổi theo
+  const saveLookupWord = async (target = deckId) => {
     if (!lookup?.selectedMeanings.length || lookup.status !== 'ready' || savingWord) return
     const lookupId = lookupRequestRef.current
+    setDeckId(target)
     setSavingWord(true)
     setSaveError(null)
     const selectedMeaningText = lookup.selectedMeanings.join('; ')
@@ -601,7 +605,7 @@ function ReadingViewer({
           : undefined,
     }
     try {
-      await onSaveWord(entry, deckId || undefined)
+      await onSaveWord(entry, target || undefined)
       const key = entry.word.trim().toLowerCase()
       persistSavedWords((current) => [
         entry,
@@ -1360,6 +1364,11 @@ function ReadingViewer({
                         </span>
                       )}
                     </div>
+                    <QuickDecks
+                      decks={quickDecks(decks)}
+                      disabled={savingWord || isLookupSaved}
+                      onPick={(id) => void saveLookupWord(id)}
+                    />
                     <div className="read-save-actions">
                       <label className="read-deck-picker">
                         <span>Chọn bộ từ để lưu</span>
@@ -1387,7 +1396,7 @@ function ReadingViewer({
                           savingWord ||
                           isLookupSaved
                         }
-                        onClick={saveLookupWord}
+                        onClick={() => void saveLookupWord()}
                       >
                         {isLookupSaved ? (
                           <>
