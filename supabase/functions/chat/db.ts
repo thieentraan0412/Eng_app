@@ -1,0 +1,95 @@
+// Đọc/ghi database bằng service_role (bỏ qua RLS), nên MỌI câu lệnh phải lọc theo user_id.
+import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
+import type { Practice } from './practice.ts'
+import type { VocabItem } from './vocab.ts'
+
+export interface MessageData {
+  vocab?: VocabItem[]
+  stopped?: boolean // người dùng bấm Dừng giữa chừng
+  cut?: boolean // hết độ dài cho phép
+  practice?: Practice // luyện viết câu: ở cả tin của người dùng lẫn câu trả lời
+}
+
+export interface MessageRow {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  data: MessageData
+  created_at: string
+}
+
+export interface ChatDb {
+  userId(token: string): Promise<string | null>
+  hasAccess(userId: string): Promise<boolean>
+  /** Tạo cuộc trò chuyện nếu chưa có. false = id này thuộc về người khác. */
+  ensureThread(id: string, userId: string, title: string): Promise<boolean>
+  /** Lưu tin của người dùng; gửi lại cùng id thì bỏ qua, không tạo tin trùng. */
+  saveUserMessage(id: string, threadId: string, userId: string, content: string, data: MessageData): Promise<void>
+  /** Các tin gần nhất, cũ trước mới sau. */
+  recentMessages(threadId: string, userId: string): Promise<MessageRow[]>
+  saveAnswer(threadId: string, userId: string, content: string, data: MessageData): Promise<MessageRow>
+  deleteMessage(id: string, userId: string): Promise<void>
+}
+
+const COLUMNS = 'id, role, content, data, created_at'
+
+export function supabaseDb(client: SupabaseClient): ChatDb {
+  const check = (error: { code?: string; message: string } | null) => {
+    if (error) throw new Error(`db ${error.code ?? ''} ${error.message}`)
+  }
+  return {
+    async userId(token) {
+      const { data, error } = await client.auth.getUser(token)
+      // Token sai/hết hạn là 4xx; lỗi máy chủ thì phải báo lỗi, không coi là chưa đăng nhập
+      if (error && !(error.status && error.status >= 400 && error.status < 500)) throw error
+      return data.user?.id ?? null
+    },
+    async hasAccess(userId) {
+      const { data, error } = await client
+        .from('chat_access').select('user_id').eq('user_id', userId).maybeSingle()
+      check(error)
+      return data !== null
+    },
+    async ensureThread(id, userId, title) {
+      const created = await client
+        .from('chat_threads')
+        .upsert({ id, user_id: userId, title }, { onConflict: 'id', ignoreDuplicates: true })
+      check(created.error)
+      const { data, error } = await client
+        .from('chat_threads').select('id').eq('id', id).eq('user_id', userId).maybeSingle()
+      check(error)
+      return data !== null
+    },
+    async saveUserMessage(id, threadId, userId, content, extra) {
+      const { error } = await client.from('chat_messages').upsert(
+        { id, thread_id: threadId, user_id: userId, role: 'user', content, data: extra },
+        { onConflict: 'id', ignoreDuplicates: true },
+      )
+      check(error)
+    },
+    async recentMessages(threadId, userId) {
+      const { data, error } = await client
+        .from('chat_messages').select(COLUMNS)
+        .eq('thread_id', threadId).eq('user_id', userId)
+        .order('created_at', { ascending: false }).limit(20)
+      check(error)
+      return ((data ?? []) as MessageRow[]).reverse()
+    },
+    async saveAnswer(threadId, userId, content, extra) {
+      const { data, error } = await client
+        .from('chat_messages')
+        .insert({ thread_id: threadId, user_id: userId, role: 'assistant', content, data: extra })
+        .select(COLUMNS).single()
+      check(error)
+      const touched = await client
+        .from('chat_threads').update({ updated_at: new Date().toISOString() })
+        .eq('id', threadId).eq('user_id', userId)
+      check(touched.error)
+      return data as MessageRow
+    },
+    async deleteMessage(id, userId) {
+      const { error } = await client.from('chat_messages').delete().eq('id', id).eq('user_id', userId)
+      check(error)
+    },
+  }
+}

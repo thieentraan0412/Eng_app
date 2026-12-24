@@ -8,12 +8,13 @@ import { isDesktop } from '../platform'
 
 interface Props {
   current: PageKey
+  chatAccess: boolean // tài khoản được dùng Trợ lý
   onNavigate: (page: PageKey) => void
   onClose?: () => void // đóng drawer trên mobile
   onCollapse?: () => void // thu gọn sidebar trên màn rộng
 }
 
-export default function Sidebar({ current, onNavigate, onClose, onCollapse }: Props) {
+export default function Sidebar({ current, chatAccess, onNavigate, onClose, onCollapse }: Props) {
   const [version, setVersion] = useState(__APP_VERSION__)
   const [counts, setCounts] = useState<{ cards: number; due: number } | null>(null)
   const { user } = useAuth()
@@ -78,6 +79,7 @@ export default function Sidebar({ current, onNavigate, onClose, onCollapse }: Pr
           <div className="nav-group" key={group.label || 'main'}>
             {group.label && <div className="nav-group-label">{group.label}</div>}
             {group.items.map((item) => {
+              if (item.needsChatAccess && !chatAccess) return null
               const n = item.count && counts ? counts[item.count] : 0
               return (
                 <button

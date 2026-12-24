@@ -1,0 +1,127 @@
+// Gọi AI theo chuẩn OpenAI (Groq và Gemini dùng chung), đọc chữ chạy dần.
+
+export interface Provider {
+  name: 'groq' | 'gemini'
+  url: string
+  key: string
+  model: string
+  extra: Record<string, unknown>
+}
+
+/** Cấu hình cho bài chấm: câu trả lời là JSON, dài hơn tin thường */
+export const forGrading = (p: Provider): Provider => ({
+  ...p,
+  // Groq không cho dùng chế độ JSON cùng lúc với chữ chạy dần
+  extra: { ...p.extra, max_tokens: 3000, ...(p.name === 'gemini' ? { response_format: { type: 'json_object' } } : {}) },
+})
+
+export interface ChatTurn {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
+export interface Timeouts {
+  first: number // chờ chữ đầu tiên
+  idle: number // chờ giữa hai đoạn chữ
+}
+
+export function buildProviders(env: (name: string) => string | undefined): Provider[] {
+  const all: Provider[] = [
+    {
+      name: 'groq',
+      url: 'https://api.groq.com/openai/v1/chat/completions',
+      key: env('GROQ_API_KEY') ?? '',
+      model: env('CHAT_PRIMARY_MODEL') || 'openai/gpt-oss-120b',
+      // Mức low từng sửa sai câu trong bộ thử, nên dùng medium
+      extra: { reasoning_effort: 'medium', max_tokens: 1200 },
+    },
+    {
+      name: 'gemini',
+      url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      key: env('GEMINI_API_KEY') ?? '',
+      model: env('CHAT_FALLBACK_MODEL') || 'gemini-3.5-flash-lite',
+      extra: { max_tokens: 800 },
+    },
+  ]
+  return all.filter((p) => p.key)
+}
+
+export class ProviderError extends Error {
+  readonly code: string
+  constructor(code: string) {
+    super(code)
+    this.code = code
+  }
+}
+
+/**
+ * Trả về finish_reason; null nghĩa là kết nối đứt trước khi AI nói xong.
+ * Ném ProviderError khi bị từ chối hoặc quá thời gian chờ.
+ */
+export async function streamChat(
+  p: Provider,
+  messages: ChatTurn[],
+  onText: (text: string) => void,
+  opts: { fetch: typeof fetch; signal: AbortSignal; timeouts: Timeouts },
+): Promise<{ finish: string | null; tokens: number | null }> {
+  const ctrl = new AbortController()
+  const abort = () => ctrl.abort()
+  if (opts.signal.aborted) abort()
+  opts.signal.addEventListener('abort', abort)
+  let timedOut = false
+  const expire = () => {
+    timedOut = true
+    ctrl.abort()
+  }
+  let timer = setTimeout(expire, opts.timeouts.first)
+
+  try {
+    const res = await opts.fetch(p.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${p.key}` },
+      body: JSON.stringify({ model: p.model, messages, stream: true, ...p.extra }),
+      signal: ctrl.signal,
+    })
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => {})
+      throw new ProviderError(`http_${res.status}`)
+    }
+
+    let finish: string | null = null
+    let tokens: number | null = null
+    let buffer = ''
+    const take = (line: string) => {
+      if (!line.startsWith('data:')) return
+      const payload = line.slice(5).trim()
+      if (!payload || payload === '[DONE]') return
+      const event = JSON.parse(payload)
+      if (event.error) throw new ProviderError('stream_error')
+      const choice = event.choices?.[0]
+      if (choice?.delta?.content) {
+        clearTimeout(timer)
+        timer = setTimeout(expire, opts.timeouts.idle)
+        onText(choice.delta.content)
+      }
+      if (choice?.finish_reason) finish = choice.finish_reason
+      tokens = event.usage?.total_tokens ?? event.x_groq?.usage?.total_tokens ?? tokens
+    }
+
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += value
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+      lines.forEach(take)
+    }
+    take(buffer)
+    return { finish, tokens }
+  } catch (e) {
+    if (e instanceof ProviderError) throw e
+    throw new ProviderError(timedOut ? 'timeout' : opts.signal.aborted ? 'cancelled' : 'network')
+  } finally {
+    clearTimeout(timer)
+    opts.signal.removeEventListener('abort', abort)
+  }
+}

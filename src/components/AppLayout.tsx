@@ -4,8 +4,11 @@ import Icon from './Icon'
 import TranslatePopup from './TranslatePopup'
 import WindowBar from './WindowBar'
 import { useWindowChrome } from '../contexts/WindowChromeContext'
+import { useAuth } from '../contexts/AuthContext'
 import { isDesktop } from '../platform'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
+import { hasChatAccess, type VocabItem } from '../services/cloud/chatCloud'
+import { lookupWordDetails } from '../services/dictionaryDetails'
 import { rememberDeck } from '../services/recentDecks'
 import { translate, translateOnline } from '../services/translation'
 import { fetchEnrichment, searchSentences, shortPos } from '../services/enrich'
@@ -24,6 +27,7 @@ import MindMapPage from '../pages/MindMapPage'
 import Task1CoachPage from '../pages/Task1CoachPage'
 import Task2CoachPage from '../pages/Task2CoachPage'
 import DocumentsPage from '../pages/DocumentsPage'
+import ChatPage from '../pages/ChatPage'
 import UsagePage from '../pages/UsagePage'
 import SettingsPage from '../pages/SettingsPage'
 import QuickTranslateModal from './QuickTranslateModal'
@@ -47,6 +51,7 @@ const STUDY_PAGES = new Set<PageKey>([
   'task1',
   'task2',
   'documents',
+  'chat',
   'vocabulary',
 ])
 
@@ -74,6 +79,27 @@ export default function AppLayout() {
   const [translateEnabled, setTranslateEnabled] = useState(
     localStorage.getItem('desktop_translate_enabled') === '1',
   )
+
+  // Trợ lý chỉ hiện với tài khoản có trong chat_access. Nhớ kết quả lần trước để
+  // mục không nhấp nháy lúc mở app; quyền thật vẫn do máy chủ kiểm tra mỗi lần gửi.
+  const { user } = useAuth()
+  const chatAccessKey = `chat_access_${user?.id ?? ''}`
+  const [chatAccess, setChatAccess] = useState(() => localStorage.getItem(chatAccessKey) === '1')
+  useEffect(() => {
+    let cancelled = false
+    setChatAccess(localStorage.getItem(chatAccessKey) === '1')
+    hasChatAccess()
+      .then((ok) => {
+        if (cancelled) return
+        setChatAccess(ok)
+        if (ok) localStorage.setItem(chatAccessKey, '1')
+        else localStorage.removeItem(chatAccessKey)
+      })
+      .catch(() => {}) // mất mạng hoặc chưa chạy chatbot.sql: giữ kết quả cũ
+    return () => {
+      cancelled = true
+    }
+  }, [chatAccessKey])
 
   // Đo thời gian học khi đang ở một trang học (dừng khi rời trang / ẩn cửa sổ)
   useStudyTime(STUDY_PAGES.has(page))
@@ -247,6 +273,16 @@ export default function AppLayout() {
     rememberDeck(deck.id) // nhớ bộ gần nhất cho lần sau
   }
 
+  // Lưu từ do Trợ lý gợi ý: dùng đúng nội dung người dùng vừa duyệt, phiên âm lấy từ từ điển
+  const handleSaveChatWord = async (item: VocabItem, deckId?: string) => {
+    const { phonetic } = await lookupWordDetails(item.word)
+    await handleSaveWord(
+      { word: item.word, meaning: item.meaning, pos: item.pos.trim(), example: item.example, phonetic, inferPos: false },
+      deckId,
+    )
+    window.dispatchEvent(new Event('cards-changed')) // sidebar cập nhật số thẻ
+  }
+
   // Đồng bộ trạng thái tính năng "Dịch nhanh toàn màn hình" theo cài đặt đã lưu,
   // và nhận yêu cầu "Lưu vào bộ từ" đến từ popup toàn cục (cửa sổ khác).
   useEffect(() => {
@@ -339,6 +375,8 @@ export default function AppLayout() {
         return <Task2CoachPage onNavigate={setPage} />
       case 'documents':
         return <DocumentsPage />
+      case 'chat':
+        return <ChatPage onSaveWord={handleSaveChatWord} />
       case 'usage':
         return <UsagePage />
     }
@@ -387,6 +425,7 @@ export default function AppLayout() {
 
       <Sidebar
         current={page}
+        chatAccess={chatAccess}
         onNavigate={goto}
         onClose={() => setNavOpen(false)}
         onCollapse={toggleNavCollapsed}
@@ -402,7 +441,7 @@ export default function AppLayout() {
         </button>
       )}
       <div className="main-area">
-        <main className="content">{renderPage()}</main>
+        <main className={page === 'chat' ? 'content content-chat' : 'content'}>{renderPage()}</main>
       </div>
       {!isDesktop && (
         <QuickTranslateModal

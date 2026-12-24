@@ -372,6 +372,14 @@ const ICONS = {
       <path d="M9.2 14.6a2.9 2.9 0 0 0 2.4 2.7" />
     </>
   ),
+  // Bong bóng thoại (mục Trợ lý)
+  chat: (
+    <>
+      <path d="M20.6 11.4a7.9 7.9 0 0 1-8.3 7.6 9 9 0 0 1-3.4-.7l-5 1.6 1.6-4.2a7.2 7.2 0 0 1-1.5-4.3A7.9 7.9 0 0 1 12.3 3.8a7.9 7.9 0 0 1 8.3 7.6Z" />
+      <path d="M8.8 10h7M8.8 13.2h4.4" />
+    </>
+  ),
+  send: <path d="M12 19.4V4.8M5.6 11.2 12 4.8l6.4 6.4" />,
 } satisfies Record<string, ReactNode>
 
 export type IconName = keyof typeof ICONS

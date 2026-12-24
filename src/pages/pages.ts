@@ -15,6 +15,7 @@ export type PageKey =
   | 'task1'
   | 'task2'
   | 'documents'
+  | 'chat'
   | 'usage'
   | 'settings'
 
@@ -24,6 +25,8 @@ export interface NavItem {
   icon: IconName
   /** Chỉ số hiện bên phải mục: tổng thẻ (cards) hoặc thẻ đến hạn (due) */
   count?: 'cards' | 'due'
+  /** Chỉ hiện với tài khoản có trong bảng chat_access */
+  needsChatAccess?: boolean
 }
 
 // Nhóm theo mockup EngMaster_Redesign: nhóm đầu không có nhãn
@@ -52,6 +55,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { key: 'sentence', label: 'Chép câu', icon: 'keyboard' },
       { key: 'mindmap', label: 'Tư duy', icon: 'mindmap' },
       { key: 'documents', label: 'Tài liệu', icon: 'file' },
+      { key: 'chat', label: 'Trợ lý', icon: 'chat', needsChatAccess: true },
     ],
   },
   {

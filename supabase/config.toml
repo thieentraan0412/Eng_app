@@ -1,0 +1,7 @@
+# Cấu hình cho Supabase CLI (dùng khi triển khai Edge Function).
+project_id = "engmaster"
+
+[functions.chat]
+# Hàm tự kiểm tra phiên đăng nhập và danh sách chat_access (xem functions/chat/handler.ts).
+# Tắt lớp kiểm tra của cổng để request CORS và thông báo lỗi do hàm tự trả lời.
+verify_jwt = false
