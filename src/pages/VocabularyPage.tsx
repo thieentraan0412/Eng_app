@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import '../styles/vocabulary.css'
 import { CloudApi, type Deck, type Card, type DeckStat } from '../services/cloud/CloudApiClient'
+import { errReason } from '../services/cloud/cloudError'
 import Icon from '../components/Icon'
+import MovePhrasesModal, { type MoveResult } from '../components/MovePhrasesModal'
 import { speak } from '../services/tts'
 import { track } from '../services/studyTracker'
 import type { PageKey } from './pages'
@@ -24,6 +26,9 @@ import {
 
 // Bộ "Từ đã lưu khi đọc" do AppLayout tạo — hiện icon bóng đèn thay chữ cái đầu
 const SAVED_DECK_NAME = 'Từ đã lưu khi đọc'
+
+// Thẻ có từ hai chữ trở lên tính là cụm từ
+const isPhrase = (c: Card) => c.word.trim().includes(' ')
 
 // Tách nghĩa tiếng Việt (dạng "a, b; c") thành từng lựa chọn riêng
 function splitVi(vi: string): string[] {
@@ -137,8 +142,12 @@ export default function VocabularyPage({ onNavigate }: { onNavigate?: (p: PageKe
   if (selected) {
     return (
       <DeckDetail
+        key={selected.id}
         deck={selected}
+        decks={decks}
         onBack={() => setSelected(null)}
+        onOpenDeck={setSelected}
+        onDeckCreated={(d) => setDecks((list) => [d, ...list])}
         onNavigate={onNavigate}
       />
     )
@@ -629,11 +638,17 @@ type DropKey = 'word' | 'meaning' | 'collocation' | 'pattern' | 'example' | null
 
 function DeckDetail({
   deck,
+  decks,
   onBack,
+  onOpenDeck,
+  onDeckCreated,
   onNavigate,
 }: {
   deck: Deck
+  decks: Deck[]
   onBack: () => void
+  onOpenDeck: (deck: Deck) => void
+  onDeckCreated: (deck: Deck) => void
   onNavigate?: (p: PageKey) => void
 }) {
   const [cards, setCards] = useState<Card[]>([])
@@ -899,7 +914,7 @@ function DeckDetail({
     { key: 'n', label: 'Danh từ', match: (c) => (c.pos ?? '').startsWith('n') },
     { key: 'v', label: 'Động từ', match: (c) => (c.pos ?? '').startsWith('v') },
     { key: 'adj', label: 'Tính từ', match: (c) => (c.pos ?? '').startsWith('adj') },
-    { key: 'phrase', label: 'Cụm từ', match: (c) => c.word.trim().includes(' ') },
+    { key: 'phrase', label: 'Cụm từ', match: isPhrase },
   ]
 
   const filteredCards = useMemo(() => {
@@ -918,6 +933,37 @@ function DeckDetail({
     return list
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cards, search, posFilter])
+
+  // Chuyển cụm từ sang bộ khác: hộp chọn đang mở / kết quả lần vừa chuyển (để hoàn tác)
+  const [moving, setMoving] = useState(false)
+  const [moved, setMoved] = useState<MoveResult | null>(null)
+  const [undoing, setUndoing] = useState(false)
+  const phrases = cards.filter(isPhrase)
+
+  const onMoved = (r: MoveResult) => {
+    const gone = new Set(r.moved.map((c) => c.id))
+    const rest = cards.filter((c) => !gone.has(c.id))
+    setCards(rest)
+    // Hết cụm từ thì nút lọc "Cụm từ" cũng mất -> bỏ lọc, kẻo danh sách trống trơn
+    if (posFilter === 'phrase' && !rest.some(isPhrase)) setPosFilter('')
+    setMoving(false)
+    setError(null) // lỗi hoàn tác của lần chuyển trước
+    setMoved(r)
+  }
+
+  const undoMove = async () => {
+    if (!moved || undoing) return
+    setUndoing(true)
+    setError(null)
+    try {
+      await CloudApi.moveCards(moved.moved.map((c) => c.id), deck.id)
+      setMoved(null)
+    } catch (e) {
+      setError(`Chưa hoàn tác xong: ${errReason(e)}. Bấm Hoàn tác để thử lại.`)
+    }
+    await load()
+    setUndoing(false)
+  }
 
   // Số thẻ đã ôn ≥ 1 lần — cho dòng tóm tắt dưới tiêu đề
   const learned = cards.filter((c) => c.srs_reps > 0).length
@@ -968,6 +1014,11 @@ function DeckDetail({
               <Icon name="repeat" /> Ôn bộ này
             </button>
           )}
+          {phrases.length > 0 && (
+            <button className="vocab-btn" onClick={() => setMoving(true)}>
+              <Icon name="folder" /> Chuyển cụm từ
+            </button>
+          )}
           <button
             className="vocab-btn vocab-btn-primary"
             onClick={() => {
@@ -984,6 +1035,25 @@ function DeckDetail({
       </div>
 
       {error && <div className="alert error">{error}</div>}
+
+      {moved && (
+        <div className="alert ok vocab-moved" role="status">
+          <span>
+            {moved.moved.length > 0
+              ? `Đã chuyển ${moved.moved.length} cụm từ sang bộ “${moved.to.name}”.` +
+                (moved.skipped ? ` ${moved.skipped} cụm đã có sẵn ở đó nên ở lại bộ này.` : '')
+              : `Bộ “${moved.to.name}” đã có sẵn ${moved.skipped} cụm này nên không chuyển thẻ nào.`}
+          </span>
+          <button className="btn tiny" onClick={() => onOpenDeck(moved.to)} disabled={undoing}>
+            Mở bộ đó
+          </button>
+          {moved.moved.length > 0 && (
+            <button className="btn tiny" onClick={() => void undoMove()} disabled={undoing}>
+              {undoing ? 'Đang hoàn tác…' : 'Hoàn tác'}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* --------------------------------------------- Form thêm thẻ */}
       <form
@@ -1282,6 +1352,18 @@ function DeckDetail({
             <Icon name="down" /> Hiện thêm ({filteredCards.length - visibleCount} thẻ còn lại)
           </button>
         </div>
+      )}
+
+      {moving && (
+        <MovePhrasesModal
+          from={deck}
+          decks={decks}
+          phrases={phrases}
+          onDeckCreated={onDeckCreated}
+          onFailed={() => void load()}
+          onDone={onMoved}
+          onClose={() => setMoving(false)}
+        />
       )}
 
       {/* Modal sửa thẻ — nổi giữa màn hình, nền mờ phía sau */}

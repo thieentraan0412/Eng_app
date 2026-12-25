@@ -181,12 +181,15 @@ export default function FlashcardPage() {
 
   const today = todayLocal()
 
+  // Thẻ đã ĐI QUA trong phiên ôn (danh sách `s` lưu cloud/local). Gộp của mọi bộ: thẻ
+  // được chuyển sang bộ khác vẫn là thẻ đã học.
+  const seenSet = new Set(
+    (decks ?? []).flatMap(({ deck }) => rvPick(deck.id, rvMap.get(deck.id) ?? null)?.s ?? []),
+  )
+
   // Số liệu từng bộ + tổng thẻ đến hạn hôm nay
   const rows = (decks ?? []).map(({ deck, cards }) => {
-    // "Đã học" = thẻ đã ĐI QUA trong phiên ôn (danh sách `s` lưu cloud/local)
-    // hoặc đã bấm đánh giá SRS ít nhất 1 lần (srs_reps > 0)
-    const saved = rvPick(deck.id, rvMap.get(deck.id) ?? null)
-    const seenSet = new Set(saved?.s ?? [])
+    // "Đã học" = đã đi qua trong phiên ôn, hoặc đã bấm đánh giá SRS ít nhất 1 lần
     const learned = cards.filter((c) => c.srs_reps > 0 || seenSet.has(c.id)).length
     const due = cards.filter((c) => c.srs_due_date <= today).length
     const pct = cards.length ? Math.round((learned / cards.length) * 100) : 0
@@ -536,12 +539,16 @@ function ReviewSession({
         if (saved && saved.q?.length) {
           const all = await CloudApi.listCards(deck.id)
           const byId = new Map(all.map((c) => [c.id, c]))
-          // Giữ nguyên thứ tự phiên cũ; thẻ đã bị xóa thì loại khỏi hàng
+          // Giữ nguyên thứ tự phiên cũ; thẻ đã bị xóa / chuyển sang bộ khác thì loại khỏi hàng
           const restored = saved.q
             .map((id) => byId.get(id))
             .filter((c): c is Card => Boolean(c))
           let pos = saved.cur ? restored.findIndex((c) => c.id === saved.cur) : -1
-          if (pos === -1) pos = Math.min(saved.i ?? 0, restored.length)
+          // Có thể nhiều thẻ đã rời bộ cùng lúc: những thẻ đứng trước thẻ đang học mà đã rời
+          // đi thì không tính vào số đã ôn; thẻ đang học đã rời đi -> thẻ kế tiếp còn lại.
+          const before = saved.q.slice(0, saved.i ?? 0)
+          const gone = before.filter((id) => !byId.has(id)).length
+          if (pos === -1) pos = before.length - gone
           // Các thẻ ĐỨNG TRƯỚC vị trí đang dở chắc chắn đã học qua
           // (bù cho phiên lưu từ phiên bản cũ chưa có danh sách `s`)
           restored.slice(0, pos + 1).forEach((c) => seen.current.add(c.id))
@@ -549,7 +556,7 @@ function ReviewSession({
           if (restored.length > 0 && pos < restored.length) {
             if (!alive) return
             setPractice(!!saved.p)
-            setDone(saved.d ?? 0)
+            setDone(Math.max(0, (saved.d ?? 0) - gone))
             // Phiên lưu từ bản cũ (theo thứ tự trong bộ): xáo một lần phần chưa ôn,
             // giữ nguyên các thẻ đã qua và thẻ đang học
             setQueue(

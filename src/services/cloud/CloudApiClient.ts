@@ -534,6 +534,18 @@ export const CloudApi = {
     if (error) throw error
   },
 
+  // Chuyển nhiều thẻ sang bộ khác: chỉ đổi bộ, giữ nguyên nội dung và lịch ôn.
+  // Id nằm trên địa chỉ của yêu cầu -> chia đợt để địa chỉ không quá dài.
+  async moveCards(cardIds: string[], toDeckId: string): Promise<void> {
+    for (let i = 0; i < cardIds.length; i += 100) {
+      const { error } = await supabase
+        .from('cards')
+        .update({ deck_id: toDeckId, updated_at: new Date().toISOString() })
+        .in('id', cardIds.slice(i, i + 100))
+      if (error) throw error
+    }
+  },
+
   async getDueCards(deckId: string): Promise<Card[]> {
     const { data, error } = await supabase
       .from('cards')

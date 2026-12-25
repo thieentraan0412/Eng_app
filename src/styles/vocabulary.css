@@ -908,6 +908,103 @@
   margin-top: 18px;
 }
 
+/* ---------- Chuyển cụm từ sang bộ khác: hộp chọn + thông báo kết quả ---------- */
+.modal.vocab-move {
+  max-width: 600px;
+  max-height: calc(100vh - 128px); /* chừa thanh tiêu đề cửa sổ, hai đầu bằng nhau */
+}
+.vocab-move .modal-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; /* tên bộ quá dài: nhường chỗ cho danh sách */
+  overflow: hidden;
+}
+.vocab-move .vocab-select {
+  width: 100%;
+  height: 42px;
+}
+.vocab-move-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-height: 170px; /* cửa sổ thấp: danh sách co lại và tự cuộn, nút Chuyển vẫn thấy */
+}
+.vocab-move-box {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.vocab-move-box ul {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.vocab-move-box li + li {
+  border-top: 1px solid var(--border);
+}
+.vocab-move-box label {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: 2px 10px;
+  padding: 8px 12px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.vocab-move-box li label:hover {
+  background: var(--surface-hover);
+}
+.vocab-move-box .is-all {
+  flex: 0 0 auto;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.vocab-move-box .is-all span {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.vocab-move-box input {
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.vocab-move-box b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vocab-move-box span {
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+.vocab-move-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+.alert.ok.vocab-moved {
+  color: var(--text); /* chữ xanh trên nền xanh nhạt khó đọc */
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.alert.error + .vocab-moved {
+  margin-top: 10px;
+}
+.vocab-moved > span {
+  flex: 1 1 260px;
+}
+
 /* ============================================================
    MOBILE  <= 860px
    ============================================================ */
@@ -973,6 +1070,16 @@
 
   .vocab-btn {
     height: 36px;
+  }
+  /* Hẹp quá thì nghĩa xuống dòng dưới cụm từ, vùng chạm cao hơn */
+  .vocab-move-box label {
+    padding: 11px 12px;
+  }
+  .vocab-move-box li label {
+    grid-template-columns: 15px minmax(0, 1fr);
+  }
+  .vocab-move-box li span {
+    grid-column: 2;
   }
   .vocab-page .vocab-ibtn,
   .deck-detail .vocab-ibtn {

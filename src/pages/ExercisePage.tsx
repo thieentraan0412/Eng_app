@@ -105,9 +105,11 @@ function pickSaved(deckId: string, cloud: SavedProgress | null): SavedProgress |
   return cloud ?? local
 }
 
-// Số câu đã làm của 1 bộ (hiện ở danh sách bài tập)
-function answeredCount(saved: SavedProgress | null): number {
-  return saved ? Object.keys(saved.a ?? {}).length : 0
+// Số câu đã làm của 1 bộ (hiện ở danh sách bài tập). Thẻ đã xóa / chuyển sang bộ khác
+// thì không tính — vào làm bài cũng bỏ câu của thẻ đó.
+function answeredCount(saved: SavedProgress | null, cards: Card[]): number {
+  const answers = saved?.a ?? {}
+  return cards.filter((c) => c.id in answers).length
 }
 
 // Khôi phục tiến độ đã lưu; dữ liệu hỏng / từ đã bị xóa thì sinh lại phần thiếu
@@ -307,7 +309,7 @@ export default function ExercisePage() {
               )
             }
             const saved = pickSaved(d.deck.id, cloudProg.get(d.deck.id) ?? null)
-            const done = Math.min(answeredCount(saved), d.cards.length)
+            const done = answeredCount(saved, d.cards)
             const pct = d.cards.length ? Math.round((done / d.cards.length) * 100) : 0
             return (
               <button key={d.deck.id} className="ex-deck" onClick={() => setSession(d)}>
