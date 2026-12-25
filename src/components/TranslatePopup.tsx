@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  translate,
+  bareWord,
   translateOnlineDetailed,
   translateSenses,
   groupSensesByPos,
@@ -9,7 +9,8 @@ import {
   hasVietnameseMarks,
   type PosSenses,
 } from '../services/translation'
-import { shortPos } from '../services/enrich'
+import { lookupWordDetails } from '../services/dictionaryDetails'
+import { splitPos, useMeaningPos, withPos } from '../services/meaningPos'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
 import { quickDecks } from '../services/recentDecks'
 import QuickDecks from './QuickDecks'
@@ -23,8 +24,7 @@ interface PopupState {
 
 // Kết quả hiển thị trong popup
 type View =
-  | { kind: 'word'; word: string; phonetic?: string; pos?: string; vi: string } // từ điển offline
-  | { kind: 'online'; text: string; vi: string } // dịch online
+  | { kind: 'online'; text: string; vi: string } // dịch được
   | { kind: 'loading' }
   // Dịch vụ CÓ trả lời nhưng không ra nghĩa để lưu (gõ sai, tên riêng, viết tắt)
   | { kind: 'note'; text: string }
@@ -42,7 +42,8 @@ interface Props {
   onSave: (entry: SaveEntry, deckId?: string) => Promise<void>
 }
 
-// Bôi/tô văn bản tiếng Anh bất kỳ (kể cả trong ô nhập) -> dịch sang tiếng Việt.
+// Bôi/tô văn bản tiếng Anh bất kỳ (kể cả trong ô nhập) -> dịch online sang tiếng Việt.
+// Chỉ dùng cho bản web; app desktop dùng AppSelectionTranslate.
 export default function TranslatePopup({ onSave }: Props) {
   const [popup, setPopup] = useState<PopupState | null>(null)
   const [view, setView] = useState<View>(null)
@@ -54,31 +55,53 @@ export default function TranslatePopup({ onSave }: Props) {
   popupNow.current = popup
   const [decks, setDecks] = useState<Deck[]>([])
   const [deckId, setDeckId] = useState('')
-  // Nghĩa tiếng Việt SỬA ĐƯỢC trước khi lưu (khởi tạo từ kết quả dịch)
-  const [vi, setVi] = useState('')
-  // Nghĩa gom theo TỪ LOẠI (n, v, adj…) — bấm chip để đổi nghĩa theo loại
-  const [posGroups, setPosGroups] = useState<PosSenses[]>([])
+  const [typed, setTyped] = useState<string | null>(null) // nghĩa người dùng tự sửa
+  // Nghĩa gom theo TỪ LOẠI (n, v, adj…) — bấm chip để đổi nghĩa theo loại. null = đang tra
+  const [senses, setSenses] = useState<PosSenses[] | null>(null)
+  const [dictPos, setDictPos] = useState<string[] | null>(null)
   const [posSel, setPosSel] = useState<string | null>(null)
+  const [phonetic, setPhonetic] = useState<string>()
   // Vị trí top thực tế của popup (đo được sau khi render để lật lên/xuống)
   const popupRef = useRef<HTMLDivElement>(null)
   const [posTop, setPosTop] = useState(0)
   const [attempt, setAttempt] = useState(0) // bấm "Thử lại" khi mất mạng
 
-  // Kết quả dịch mới -> đổ vào ô nghĩa để người dùng chỉnh
-  useEffect(() => {
-    if (view?.kind === 'word' || view?.kind === 'online') setVi(view.vi)
-    else setVi('')
-  }, [view])
+  // Kết quả dịch mới -> bỏ chữ đã sửa của lần trước
+  useEffect(() => setTyped(null), [view])
 
-  // Từ đơn -> tra đa nghĩa online, gom theo từ loại để hiện dãy chip n/v/adj…
+  // Ô nghĩa SỬA ĐƯỢC trước khi lưu: chữ tự sửa > nghĩa của từ loại vừa bấm > bản dịch chính.
+  // Hai loại sau luôn kèm từ loại: "(n) sự bảo vệ".
+  const main = view?.kind === 'online' ? view.vi : ''
+  const posOf = useMeaningPos(
+    view?.kind === 'online' && isSingleWord(view.text) ? view.text : null,
+    main,
+    senses,
+    dictPos,
+  )
+  const posGroups = senses ?? []
+  const group = posGroups.find((g) => g.pos === posSel)
+  const chosen = group // nghĩa đổi theo từ loại (tối đa 3 nghĩa)
+    ? withPos(group.vis.slice(0, 3).join(', '), [group.pos])
+    : withPos(main, posOf(main))
+  const vi = typed ?? chosen
+
+  // Từ đơn -> tra phiên âm và đa nghĩa online, gom theo từ loại để hiện dãy chip n/v/adj…
   useEffect(() => {
     const text = popup?.text
     setPosSel(null)
-    setPosGroups([])
+    setSenses(null)
+    setDictPos(null)
+    setPhonetic(undefined)
     if (!text || !isSingleWord(text)) return
     let cancelled = false
-    translateSenses(text.trim().toLowerCase()).then((list) => {
-      if (!cancelled) setPosGroups(groupSensesByPos(list))
+    const word = bareWord(text).toLowerCase()
+    translateSenses(word).then((list) => {
+      if (!cancelled) setSenses(groupSensesByPos(list))
+    })
+    lookupWordDetails(word).then((d) => {
+      if (cancelled) return
+      setPhonetic(d.phonetic)
+      setDictPos(d.groups.filter((g) => g.usages.length > 0).map((g) => g.pos))
     })
     return () => {
       cancelled = true
@@ -161,22 +184,16 @@ export default function TranslatePopup({ onSave }: Props) {
     }
   }, [])
 
-  // Dịch khi có vùng chọn mới: offline trước, không có thì online
+  // Dịch khi có vùng chọn mới
   useEffect(() => {
-    const text = popup?.text
-    if (!text) {
+    if (!popup) {
       setView(null)
       return
     }
+    // Từ đơn: bỏ dấu câu dính theo khi bôi ("accessible,"), lưu bằng chữ thường
+    const single = isSingleWord(popup.text)
+    const text = single ? bareWord(popup.text) : popup.text
     let cancelled = false
-
-    if (isSingleWord(text)) {
-      const r = translate(text)
-      if (r.vi) {
-        setView({ kind: 'word', word: r.word, phonetic: r.phonetic, pos: r.pos, vi: r.vi })
-        return
-      }
-    }
 
     setView({ kind: 'loading' })
     // Bản có lý do: "không có nghĩa" và "giữ nguyên" là dịch vụ vẫn trả lời bình
@@ -184,7 +201,7 @@ export default function TranslatePopup({ onSave }: Props) {
     translateOnlineDetailed(text)
       .then((o) => {
         if (cancelled) return
-        if (o.status === 'ok' && !o.unchanged) setView({ kind: 'online', text, vi: o.text })
+        if (o.status === 'ok' && !o.unchanged) setView({ kind: 'online', text: single ? text.toLowerCase() : text, vi: o.text })
         else if (o.status === 'ok')
           setView({
             kind: 'note',
@@ -213,40 +230,33 @@ export default function TranslatePopup({ onSave }: Props) {
     const below = popup.bottom + 8
     const above = popup.top - 8 - h
     setPosTop(below + h <= window.innerHeight - 8 ? below : Math.max(8, above))
-  }, [popup, view, vi, posGroups])
+  }, [popup, view, vi, senses])
 
   if (!popup || !view) return null
 
-  // Từ loại đang chọn: người dùng bấm chip > loại từ điển offline > loại đầu danh sách
-  const defaultPos = view.kind === 'word' && view.pos ? shortPos(view.pos) : undefined
-  const activePos =
-    posSel ??
-    (defaultPos && posGroups.some((g) => g.pos === defaultPos) ? defaultPos : posGroups[0]?.pos)
+  // Từ loại lưu kèm: đúng nhãn trong ô nghĩa. Không có nhãn (tự sửa) thì chip vừa bấm > loại
+  // suy ra từ nghĩa đang hiện > loại đầu danh sách
+  const label = splitPos(vi)
+  const activePos = label.pos[0] ?? posSel ?? posOf(label.text)[0] ?? posGroups[0]?.pos
 
   const pickPos = (g: PosSenses) => {
     setPosSel(g.pos)
-    setVi(g.vis.slice(0, 3).join(', ')) // nghĩa đổi theo từ loại (tối đa 3 nghĩa)
+    setTyped(null)
     setSaved(false)
   }
 
   // target: bấm nút Lưu nhanh -> lưu thẳng vào bộ đó, ô chọn bộ đổi theo
   const handleSave = async (target = deckId) => {
     if (saving || saved) return
-    // Lưu nghĩa người dùng đã chỉnh; bỏ trống -> dùng nghĩa dịch gốc
-    const meaning = vi.trim() || (view.kind === 'word' || view.kind === 'online' ? view.vi : '')
+    // Lưu nghĩa người dùng đã chỉnh; bỏ trống -> dùng nghĩa đang chọn
+    const meaning = label.text ? vi.trim() : chosen
     setDeckId(target)
     setSaving(true)
     setSaveError(false)
     let ok = true
     try {
-      if (view.kind === 'word') {
-        await onSave(
-          { word: view.word, meaning, phonetic: view.phonetic, pos: activePos },
-          target || undefined,
-        )
-      } else if (view.kind === 'online') {
-        await onSave({ word: view.text, meaning, pos: activePos }, target || undefined)
-      }
+      if (view.kind === 'online')
+        await onSave({ word: view.text, meaning, phonetic, pos: activePos }, target || undefined)
     } catch {
       ok = false
     }
@@ -257,7 +267,7 @@ export default function TranslatePopup({ onSave }: Props) {
     setSaveError(!ok)
   }
 
-  const canSave = view.kind === 'word' || view.kind === 'online'
+  const canSave = view.kind === 'online'
 
   // Dãy chip từ loại — bấm để đổi nghĩa theo n / v / adj / adv…
   const posChips = posGroups.length > 0 && (
@@ -286,7 +296,7 @@ export default function TranslatePopup({ onSave }: Props) {
       value={vi}
       title="Sửa nghĩa trước khi lưu"
       onChange={(e) => {
-        setVi(e.target.value)
+        setTyped(e.target.value)
         setSaved(false) // sửa lại sau khi lưu -> cho lưu tiếp
       }}
       onMouseDown={(e) => e.stopPropagation()}
@@ -320,24 +330,12 @@ export default function TranslatePopup({ onSave }: Props) {
         </>
       )}
 
-      {view.kind === 'word' && (
-        <>
-          <div className="tp-word">
-            {view.word}
-            {view.phonetic && <span className="tp-phonetic">{view.phonetic}</span>}
-          </div>
-          {posChips}
-          <div className="tp-vi edit">
-            {/* Chưa tải được nhóm từ loại -> vẫn hiện nhãn loại từ điển offline */}
-            {!posGroups.length && view.pos && <span className="tp-pos">{view.pos}</span>}
-            {viInput}
-          </div>
-        </>
-      )}
-
       {view.kind === 'online' && (
         <>
-          <div className="tp-word">{view.text}</div>
+          <div className="tp-word">
+            {view.text}
+            {phonetic && <span className="tp-phonetic">{phonetic}</span>}
+          </div>
           {posChips}
           <div className="tp-vi edit">{viInput}</div>
         </>

@@ -10,19 +10,20 @@ import {
 } from 'react'
 import Icon from './Icon'
 import {
-  translate,
-  translateOnlineDetailed,
+  translateWithGoogle,
+  translateWithMyMemory,
   translateSenses,
   groupSensesByPos,
-  glossPhrase,
+  bareWord,
   isSingleWord,
   isAllProperNouns,
   hasVietnameseMarks,
   type PosSenses,
+  type SourceOutcome,
 } from '../services/translation'
 import { lookupWordDetails, posLabelVi, type DictionaryPosGroup } from '../services/dictionaryDetails'
-import { shortPos } from '../services/enrich'
 import { foldQuery } from '../services/docSearch'
+import { sortPos, splitPos, useMeaningPos, withPos } from '../services/meaningPos'
 import { quickDecks, rememberDeck } from '../services/recentDecks'
 import { speak, stopSpeaking, ttsSupported } from '../services/tts'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
@@ -33,25 +34,24 @@ import '../styles/desktoptranslate.css'
 // Popup dịch khi bôi chữ ở BẤT KỲ app nào (cửa sổ riêng, trong suốt).
 //   Biểu tượng: bôi chữ xong main chỉ hiện nút nhỏ cạnh con trỏ. Rê chuột vào
 //     là tải trước bản dịch; giữ 250ms hoặc bấm thì xin main mở thẻ.
-//   Thẻ nhiều nguồn: mỗi nguồn một khối gập/mở được, trạng thái riêng.
-//     Từ đơn: Từ điển EngMaster (offline) · Google Dịch · Anh–Anh & ví dụ
-//     Câu/cụm: Google Dịch · Nghĩa từng từ (offline)
-//   Bấm một dòng nghĩa bất kỳ để đổ vào ô "Nghĩa lưu", rồi Lưu vào bộ từ.
+//   Thẻ nhiều nguồn, đều tra online: mỗi nguồn một khối gập/mở được, trạng thái riêng.
+//     Từ đơn: Google Dịch · MyMemory · Anh–Anh & ví dụ
+//     Câu/cụm: Google Dịch · MyMemory
+//   Bấm một dòng nghĩa bất kỳ để đổ vào ô "Nghĩa lưu" (kèm từ loại: "(n) sự bảo vệ"),
+//   rồi Lưu vào bộ từ.
 // Mockup: EngMaster_Redesign/13-dich-nhanh
 // ============================================================
 
 const HOVER_OPEN_MS = 250
 const SECTIONS_KEY = 'desktop_translate_sections' // khối nào đang gập (nhớ giữa các lần)
-const POS_ORDER = ['n', 'v', 'adj', 'adv']
 
-type Status = 'loading' | 'ok' | 'empty' | 'error' | 'nomeaning'
-type SourceId = 'offline' | 'google' | 'en' | 'gloss'
+type Status = 'loading' | 'ok' | 'empty' | 'error' | 'nomeaning' | 'limit'
+type SourceId = 'google' | 'mymemory' | 'en'
 
 const SOURCE_META: Record<SourceId, { mark: string; name: string; tag: string }> = {
-  offline: { mark: 'E', name: 'Từ điển EngMaster', tag: 'offline' },
   google: { mark: 'G', name: 'Google Dịch', tag: 'online' },
+  mymemory: { mark: 'M', name: 'MyMemory', tag: 'online' },
   en: { mark: 'A', name: 'Anh–Anh & ví dụ', tag: 'online' },
-  gloss: { mark: 'E', name: 'Nghĩa từng từ', tag: 'offline' },
 }
 
 function readOpenMap(): Partial<Record<SourceId, boolean>> {
@@ -69,21 +69,29 @@ function applyTheme() {
 }
 
 // ------------------------------------------------------------------ Dữ liệu
-interface GoogleResult {
+interface Translation {
   status: Status
   text?: string
   unchanged?: boolean
+}
+
+const LOADING: Translation = { status: 'loading' }
+
+function toTranslation(o: SourceOutcome): Translation {
+  if (o.status === 'ok') return { status: 'ok', text: o.text, unchanged: o.unchanged }
+  if (o.status === 'no-meaning') return { status: 'nomeaning' }
+  return { status: o.status === 'limit' ? 'limit' : 'error' }
 }
 
 // Tải các nguồn cho một đoạn chữ. active = false thì chưa gọi mạng (biểu tượng
 // chưa được rê tới) — bôi chữ chỉ để copy không tốn request nào.
 function useSources(text: string, active: boolean) {
   const kind: 'word' | 'phrase' = isSingleWord(text) ? 'word' : 'phrase'
-  const offline = useMemo(() => (kind === 'word' ? translate(text) : null), [kind, text])
+  const query = kind === 'word' ? bareWord(text) : text.trim() // chữ gửi đi dịch
   const words = useMemo(() => text.trim().split(/\s+/).filter(Boolean), [text])
-  const gloss = useMemo(() => (kind === 'phrase' ? glossPhrase(text) : []), [kind, text])
   const [attempt, setAttempt] = useState(0) // bấm "Thử lại" -> tải lại các nguồn online
-  const [google, setGoogle] = useState<GoogleResult>({ status: 'loading' })
+  const [google, setGoogle] = useState<Translation>(LOADING)
+  const [mymemory, setMymemory] = useState<Translation>(LOADING)
   const [senses, setSenses] = useState<PosSenses[] | null>(null)
   const [details, setDetails] = useState<{ groups: DictionaryPosGroup[]; phonetic?: string } | null>(
     null,
@@ -92,23 +100,24 @@ function useSources(text: string, active: boolean) {
   useEffect(() => {
     if (!active) return
     let cancelled = false
-    setGoogle({ status: 'loading' })
-    translateOnlineDetailed(text)
-      .then((o) => {
-        if (cancelled) return
-        if (o.status === 'ok') setGoogle({ status: 'ok', text: o.text, unchanged: o.unchanged })
-        else setGoogle({ status: o.status === 'no-meaning' ? 'nomeaning' : 'error' })
-      })
+    setGoogle(LOADING)
+    setMymemory(LOADING)
+    // Hai nguồn chạy song song, nguồn nào xong trước hiện trước
+    translateWithGoogle(query)
+      .then((o) => !cancelled && setGoogle(toTranslation(o)))
       .catch(() => !cancelled && setGoogle({ status: 'error' }))
+    translateWithMyMemory(query)
+      .then((o) => !cancelled && setMymemory(toTranslation(o)))
+      .catch(() => !cancelled && setMymemory({ status: 'error' }))
     return () => {
       cancelled = true
     }
-  }, [active, text, attempt])
+  }, [active, query, attempt])
 
   useEffect(() => {
     if (!active || kind !== 'word') return
     let cancelled = false
-    const word = text.trim().toLowerCase()
+    const word = query.toLowerCase()
     setSenses(null)
     setDetails(null)
     translateSenses(word)
@@ -120,30 +129,38 @@ function useSources(text: string, active: boolean) {
     return () => {
       cancelled = true
     }
-  }, [active, kind, text, attempt])
+  }, [active, kind, query, attempt])
 
-  // Anh–Anh chỉ dùng định nghĩa + ví dụ. Không có gì mà Google cũng không với tới
-  // được thì là mất mạng, không phải "từ này không có định nghĩa".
+  // Anh–Anh chỉ dùng định nghĩa + ví dụ. Không có gì mà cả hai nguồn dịch cũng không
+  // với tới được thì là mất mạng, không phải "từ này không có định nghĩa".
   const enGroups = (details?.groups ?? []).filter((g) => g.usages.length > 0)
   const enStatus: Status = !details
     ? 'loading'
     : enGroups.length > 0
       ? 'ok'
-      : google.status === 'error'
+      : google.status === 'error' && mymemory.status === 'error'
         ? 'error'
         : 'empty'
 
+  const posOf = useMeaningPos(
+    kind === 'word' ? query.toLowerCase() : null,
+    google.status === 'ok' && !google.unchanged ? google.text : undefined,
+    senses,
+    details && enGroups.map((g) => g.pos),
+  )
+
   return {
     kind,
-    offline,
+    query,
     words,
-    gloss,
     google,
+    mymemory,
     senses: senses ?? [],
     sensesLoading: kind === 'word' && senses === null,
     enGroups,
     enStatus,
-    phonetic: offline?.phonetic || details?.phonetic,
+    phonetic: details?.phonetic,
+    posOf,
     retry: () => setAttempt((n) => n + 1),
   }
 }
@@ -281,12 +298,10 @@ function TranslateCard({
 }) {
   const cardRef = useRef<HTMLDivElement>(null)
   const isWord = src.kind === 'word'
-  const headword = (isWord && src.offline?.word) || text.trim()
+  const headword = isWord ? src.query.toLowerCase() : src.query
 
-  // Nghĩa sẽ lưu: người dùng bấm/sửa rồi thì không tự ghi đè nữa
-  const [vi, setVi] = useState('')
-  const [touched, setTouched] = useState(false)
-  const [picked, setPicked] = useState<{ text: string; pos?: string } | null>(null)
+  const [picked, setPicked] = useState<{ text: string; pos?: string } | null>(null) // nghĩa vừa bấm
+  const [typed, setTyped] = useState<string | null>(null) // chữ tự gõ trong ô Nghĩa lưu
   const [posFilter, setPosFilter] = useState('all')
   const [saved, setSaved] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -297,13 +312,7 @@ function TranslateCard({
   const [decks, setDecks] = useState<Deck[]>([])
   const [deckId, setDeckId] = useState('')
   const [quick, setQuick] = useState<Deck[]>([]) // chốt lúc mở thẻ, không đảo chỗ khi đang bấm
-
-  // Ô Nghĩa lưu mặc định: từ điển offline có ngay thì lấy; không thì chờ Google
-  useEffect(() => {
-    if (touched) return
-    if (isWord && src.offline?.vi) setVi(src.offline.vi)
-    else if (src.google.status === 'ok' && !src.google.unchanged) setVi(src.google.text ?? '')
-  }, [touched, isWord, src.offline, src.google])
+  const [fullName, setFullName] = useState('') // rê vào nút Lưu nhanh bị cắt tên -> hiện đủ tên
 
   // Bộ từ: mặc định bộ dùng gần nhất. Popup dùng chung phiên Supabase với cửa sổ
   // chính (localStorage cùng origin) nên gọi được CloudApi.
@@ -335,9 +344,10 @@ function TranslateCard({
 
   // Esc trong thẻ = đóng (kể cả khi đang ghim)
   useEffect(() => {
-    // Biểu tượng bị gỡ khi mở thẻ nên không có mouseleave -> cửa sổ còn đang nhận
-    // chuột. Trả về click-xuyên-qua; con trỏ vào thẻ thì mouseenter bật lại.
-    void window.api.setDesktopHover(false)
+    // Thẻ nhận chuột suốt lúc mở. Đừng bật/tắt theo chuột vào/ra thẻ: lỡ một nhịp (thẻ
+    // mở ngay dưới con trỏ, chú thích của Windows hiện đè lên) là cú bấm chọn bộ từ
+    // xuyên qua thẻ, rơi xuống app bên dưới.
+    void window.api.setDesktopHover(true)
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') void window.api.closeDesktopTranslate(true)
     }
@@ -350,28 +360,31 @@ function TranslateCard({
 
   // Từ loại có trong mọi nguồn -> hàng chip lọc chung
   const posList = useMemo(() => {
-    const seen: string[] = []
-    for (const g of src.senses) if (!seen.includes(g.pos)) seen.push(g.pos)
-    for (const g of src.enGroups) if (!seen.includes(g.pos)) seen.push(g.pos)
-    const rank = (p: string) => (POS_ORDER.includes(p) ? POS_ORDER.indexOf(p) : POS_ORDER.length)
-    return seen.sort((a, b) => rank(a) - rank(b))
+    return sortPos([...src.senses, ...src.enGroups].map((g) => g.pos))
   }, [src.senses, src.enGroups])
   const inPos = (p: string) => posFilter === 'all' || posFilter === p
 
-  // Từ loại lưu kèm: nghĩa vừa bấm thuộc loại nào > loại đang lọc > loại của từ điển offline > loại đầu
-  const offlinePos = src.offline?.pos ? shortPos(src.offline.pos) : undefined
+  // Ô Nghĩa lưu: chữ tự gõ > nghĩa vừa bấm > bản dịch chính (Google; Google xong mà không
+  // có thì MyMemory). Trừ chữ tự gõ, nghĩa luôn kèm từ loại; bản dịch chính chưa chắc thuộc
+  // loại nào thì theo loại đang lọc.
+  const main =
+    src.google.status === 'loading'
+      ? undefined
+      : [src.google, src.mymemory].find((r) => r.status === 'ok' && !r.unchanged)?.text
+  const chosen: { text: string; pos?: string } = picked ?? { text: main ?? '' }
+  const tags = chosen.pos ? [chosen.pos] : src.posOf(chosen.text)
+  const vi =
+    typed ?? withPos(chosen.text, posFilter === 'all' || tags.length === 1 ? tags : [posFilter])
+
+  // Từ loại lưu kèm: đúng nhãn trong ô (kể cả khi người dùng sửa nhãn). Không có nhãn thì
+  // loại đang lọc > loại suy ra từ nghĩa trong ô > loại đầu
+  const label = splitPos(vi)
   const activePos =
-    picked?.pos ??
-    (posFilter !== 'all'
-      ? posFilter
-      : offlinePos && posList.includes(offlinePos)
-        ? offlinePos
-        : posList[0] ?? offlinePos)
+    label.pos[0] ?? (posFilter !== 'all' ? posFilter : src.posOf(label.text)[0] ?? posList[0])
 
   const pick = (value: string, pos?: string) => {
-    setVi(value)
     setPicked({ text: value, pos })
-    setTouched(true)
+    setTyped(null)
     setSaved(false)
   }
 
@@ -379,12 +392,7 @@ function TranslateCard({
     setPosFilter(p)
     // Đổi từ loại -> ô Nghĩa lưu nhận tối đa 3 nghĩa của loại đó (như popup cũ)
     const g = src.senses.find((x) => x.pos === p)
-    if (p !== 'all' && g) {
-      setVi(g.vis.slice(0, 3).join(', '))
-      setPicked({ text: '', pos: p })
-      setTouched(true)
-      setSaved(false)
-    }
+    if (p !== 'all' && g) pick(g.vis.slice(0, 3).join(', '), p)
   }
 
   const toggleSection = (id: SourceId, open: boolean, empty: boolean) => {
@@ -399,16 +407,16 @@ function TranslateCard({
 
   // target: bấm nút Lưu nhanh -> lưu thẳng vào bộ đó, ô chọn bộ đổi theo
   const save = (target = deckId) => {
-    const meaning = vi.trim()
-    if (!meaning || saved) return
+    if (!label.text || saved) return
     window.api.saveDesktopTranslate(
-      { word: headword, meaning, phonetic: isWord ? src.phonetic : undefined, pos: activePos },
+      { word: headword, meaning: vi.trim(), phonetic: isWord ? src.phonetic : undefined, pos: activePos },
       target || undefined,
     )
     if (target) {
       rememberDeck(target)
       setDeckId(target)
     }
+    setFullName('')
     setSaved(true)
   }
 
@@ -469,36 +477,10 @@ function TranslateCard({
   // ---------------- Các khối nguồn
   const sections: { id: SourceId; status: Status; state: ReactNode; body: ReactNode }[] = []
 
-  if (isWord) {
-    const off = src.offline
-    sections.push({
-      id: 'offline',
-      status: off?.vi ? 'ok' : 'empty',
-      state: off?.vi ? '1 nghĩa' : 'Không có kết quả',
-      body: !off?.vi ? (
-        <p className="dt-empty">Từ này chưa có trong từ điển offline.</p>
-      ) : offlinePos && !inPos(offlinePos) ? (
-        // Đang lọc từ loại khác -> khối offline cũng theo bộ lọc chung
-        <p className="dt-empty">Không có nghĩa {posLabelVi(posFilter).toLowerCase()} trong từ điển offline.</p>
-      ) : (
-        pickBtn(off.vi, {
-          pos: offlinePos,
-          children: (
-            <>
-              {off.pos && <span className="dt-pos">{shortPos(off.pos)}</span>}
-              {off.vi}
-            </>
-          ),
-        })
-      ),
-    })
-  }
-
-  {
-    const g = src.google
-    const senseCount = src.senses.reduce((n, x) => n + x.vis.length, 0)
-    const hasSenses = isWord && senseCount > 0
-    const status: Status = hasSenses && g.status !== 'ok' ? 'ok' : g.status
+  // Google và MyMemory cùng một khuôn; riêng Google có thêm bảng nghĩa theo từ loại
+  const pushTranslation = (id: 'google' | 'mymemory', r: Translation, senses: PosSenses[], more: boolean) => {
+    const senseCount = senses.reduce((n, x) => n + x.vis.length, 0)
+    const status: Status = senseCount > 0 && r.status !== 'ok' ? 'ok' : r.status
     let state: ReactNode = null
     let body: ReactNode = null
     if (status === 'loading') {
@@ -507,6 +489,13 @@ function TranslateCard({
     } else if (status === 'error') {
       state = 'Mất kết nối'
       body = <ErrorRow onRetry={src.retry} />
+    } else if (status === 'limit') {
+      state = 'Hết lượt hôm nay'
+      body = (
+        <p className="dt-note">
+          {SOURCE_META[id].name} đã hết lượt dịch miễn phí trong ngày. Các nguồn khác vẫn dùng bình thường.
+        </p>
+      )
     } else if (status === 'nomeaning') {
       state = 'Không có nghĩa'
       body = (
@@ -519,8 +508,8 @@ function TranslateCard({
       state = isWord ? `${Math.max(senseCount, 1)} nghĩa` : 'Đã dịch'
       body = (
         <>
-          {g.status === 'ok' && g.text && pickBtn(g.text, { className: isWord ? 'dt-primary' : 'dt-primary long' })}
-          {g.unchanged && (
+          {r.status === 'ok' && r.text && pickBtn(r.text, { className: isWord ? 'dt-primary' : 'dt-primary long' })}
+          {r.unchanged && (
             <p className="dt-note">
               {isAllProperNouns(text)
                 ? 'Đây là tên riêng hoặc viết tắt nên được giữ nguyên.'
@@ -529,7 +518,7 @@ function TranslateCard({
                   : 'Các phần được giữ nguyên thường là tên riêng, viết tắt hoặc chữ gõ sai.'}
             </p>
           )}
-          {src.senses
+          {senses
             .filter((x) => inPos(x.pos))
             .map((x) => (
               <div className="dt-grp" key={x.pos}>
@@ -539,12 +528,15 @@ function TranslateCard({
                 <div className="dt-senses">{x.vis.map((v) => pickBtn(v, { pos: x.pos, className: 'dt-sense' }))}</div>
               </div>
             ))}
-          {isWord && src.sensesLoading && <Skeleton short />}
+          {more && <Skeleton short />}
         </>
       )
     }
-    sections.push({ id: 'google', status, state, body })
+    sections.push({ id, status, state, body })
   }
+
+  pushTranslation('google', src.google, src.senses, src.sensesLoading)
+  pushTranslation('mymemory', src.mymemory, [], false)
 
   if (isWord) {
     const st = src.enStatus
@@ -601,44 +593,24 @@ function TranslateCard({
       )
     }
     sections.push({ id: 'en', status: st, state, body })
-  } else {
-    sections.push({
-      id: 'gloss',
-      status: 'ok',
-      state: `${src.words.length} từ`,
-      body: (
-        <>
-          <dl className="dt-gloss">
-            {src.gloss.map((g, i) => (
-              <div className="dt-gloss-item" key={`${g.word}-${i}`}>
-                <dt>{g.word}</dt>
-                <dd className={g.vi ? undefined : 'none'}>{g.vi ?? '—'}</dd>
-              </div>
-            ))}
-          </dl>
-          {src.words.length > src.gloss.length && (
-            <p className="dt-note">+{src.words.length - src.gloss.length} từ nữa</p>
-          )}
-        </>
-      ),
-    })
   }
 
   const isSentence = /[.!?]["”’)]?$/.test(text.trim()) || src.words.length > 6
 
   return (
-    <div className="dt-root">
+    <div
+      className="dt-root"
+      // Viền trong suốt quanh thẻ (chỗ đổ bóng) cũng nhận chuột -> coi như bấm ra ngoài
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) void window.api.closeDesktopTranslate()
+      }}
+    >
       <div
         ref={cardRef}
         className={pinned ? 'dt-card is-pinned' : 'dt-card'}
         style={{ maxHeight: maxH }}
         role="dialog"
         aria-label="Bản dịch"
-        // Vào thẻ -> bật nhận chuột (để bấm nút); rời thẻ -> để click xuyên qua
-        onMouseEnter={() => void window.api.setDesktopHover(true)}
-        onMouseLeave={() => {
-          if (!dragging.current) void window.api.setDesktopHover(false)
-        }}
       >
         {/* ① Đầu thẻ — cũng là chỗ để kéo */}
         <header
@@ -752,7 +724,7 @@ function TranslateCard({
         {/* ② Các khối nguồn — phần duy nhất cuộn */}
         <div className="dt-body">
           {sections.map(({ id, status, state, body }) => {
-            const empty = status === 'empty' || status === 'nomeaning'
+            const empty = status === 'empty' || status === 'nomeaning' || status === 'limit'
             const open = status === 'error' || (empty ? !!forceOpen[id] : openMap[id] !== false)
             const meta = SOURCE_META[id]
             return (
@@ -784,9 +756,8 @@ function TranslateCard({
               value={vi}
               placeholder="Bấm một nghĩa ở trên hoặc tự gõ"
               onChange={(e) => {
-                setVi(e.target.value)
+                setTyped(e.target.value)
                 setPicked(null)
-                setTouched(true)
                 setSaved(false) // sửa lại sau khi lưu -> cho lưu tiếp
               }}
               onKeyDown={(e) => {
@@ -800,7 +771,12 @@ function TranslateCard({
           {/* Chỉ có 1 bộ thì nút Lưu là đủ. Lưu xong, hàng này báo đã vào bộ nào —
               bấm nhầm nút là thấy ngay. */}
           {quick.length > 1 && (
-            <div className="dt-quick" role="group" aria-label="Lưu nhanh vào bộ từ">
+            <div
+              className="dt-quick"
+              role="group"
+              aria-label="Lưu nhanh vào bộ từ"
+              onMouseLeave={() => setFullName('')}
+            >
               {saved ? (
                 <p className="dt-quick-done" role="status">
                   <Icon name="check" />
@@ -809,6 +785,9 @@ function TranslateCard({
               ) : (
                 <>
                   <span className="dt-quick-label">{saveKeys.length > 0 ? 'Lưu Alt +' : 'Lưu nhanh'}</span>
+                  {/* Không dùng title: chú thích của Windows hiện dưới con trỏ, che mất ô
+                      chọn bộ và nút Lưu ở hàng dưới */}
+                  {fullName && <span className="dt-quick-full">{fullName}</span>}
                   {quick.map((d, i) => {
                     const hasKey = saveKeys.includes(`Alt+${i + 1}`)
                     return (
@@ -816,9 +795,13 @@ function TranslateCard({
                         type="button"
                         key={d.id}
                         className="dt-chip"
-                        disabled={!vi.trim()}
+                        disabled={!label.text}
                         onClick={() => save(d.id)}
-                        title={`Lưu ngay vào “${d.name}”${hasKey ? ` (Alt+${i + 1})` : ''}`}
+                        onMouseEnter={(e) => {
+                          const name = e.currentTarget.lastElementChild
+                          setFullName(name && name.scrollWidth > name.clientWidth ? d.name : '')
+                        }}
+                        aria-label={`Lưu ngay vào “${d.name}”${hasKey ? ` (Alt+${i + 1})` : ''}`}
                       >
                         {hasKey && <kbd>{i + 1}</kbd>}
                         <span>{d.name}</span>
@@ -847,7 +830,7 @@ function TranslateCard({
               type="button"
               className={saved ? 'dt-save is-saved' : 'dt-save'}
               onClick={() => save()}
-              disabled={!vi.trim()}
+              disabled={!label.text}
               title={saved ? 'Đã lưu vào bộ từ' : 'Lưu vào bộ từ đã chọn (Enter)'}
             >
               <Icon name={saved ? 'check' : 'save'} />
@@ -932,7 +915,6 @@ function DeckPicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Bộ từ để lưu vào: ${current?.name ?? 'chưa chọn'}`}
-        title="Chọn bộ từ để lưu vào"
         disabled={disabled}
         // Đang mở: đừng để ô tìm mất focus (tự đóng) rồi click lại mở ra lần nữa
         onMouseDown={(e) => open && e.preventDefault()}

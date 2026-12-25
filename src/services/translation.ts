@@ -104,21 +104,10 @@ export function isSingleWord(text: string): boolean {
   return normalize(text).length > 0 && !/\s/.test(text.trim())
 }
 
-// Dịch cụm nhiều từ: tra nghĩa từng từ (offline)
-export interface WordGloss {
-  word: string
-  vi: string | null
-}
-export function glossPhrase(text: string): WordGloss[] {
-  return text
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 12)
-    .map((w) => {
-      const r = translate(w)
-      return { word: r.word || w, vi: r.vi }
-    })
+// Bỏ dấu câu dính ở hai đầu từ khi bôi chữ ("accessible," -> "accessible"). Khác
+// normalize ở chỗ giữ hoa/thường và chữ có dấu ("được" không bị gọt còn "c").
+export function bareWord(text: string): string {
+  return wordsOf(text).join(' ') || text.trim()
 }
 
 // Kết quả dịch có kèm LÝ DO khi không ra chữ.
@@ -136,7 +125,8 @@ export type TranslateOutcome =
 
 // reached = dịch vụ có trả lời tử tế (dù nghĩa có dùng được hay không)
 // echo    = dịch vụ trả lại đúng chữ gốc (giữ lại để outcomeOf quyết định)
-type RawTranslation = { reached: boolean; text: string | null; echo?: string }
+// limited = dịch vụ từ chối vì đã hết lượt miễn phí trong ngày
+type RawTranslation = { reached: boolean; text: string | null; echo?: string; limited?: boolean }
 
 function outcomeOf(source: string, ...tries: RawTranslation[]): TranslateOutcome {
   for (const t of tries) if (t.text) return { status: 'ok', text: t.text }
@@ -151,7 +141,31 @@ function outcomeOf(source: string, ...tries: RawTranslation[]): TranslateOutcome
 export async function translateOnlineDetailed(text: string): Promise<TranslateOutcome> {
   const google = await googleTranslateRaw(text)
   if (google.text) return { status: 'ok', text: google.text }
-  return outcomeOf(text, google, await myMemoryTranslateRaw(text))
+  return outcomeOf(text, google, await myMemoryRaw(text, 'en|vi'))
+}
+
+// Dịch bằng ĐÚNG MỘT nguồn, không dự phòng chéo — cho màn hình xếp nhiều nguồn
+// cạnh nhau: khối ghi "Google" thì chữ bên trong phải là của Google.
+// limit = nguồn đã hết lượt miễn phí trong ngày, thử lại ngay cũng vô ích.
+export type SourceOutcome = TranslateOutcome | { status: 'limit' }
+
+export async function translateWithGoogle(text: string): Promise<SourceOutcome> {
+  return outcomeOf(text, await googleTranslateRaw(text))
+}
+
+export async function translateWithMyMemory(text: string): Promise<SourceOutcome> {
+  const result = await myMemoryRaw(text, 'en|vi')
+  return result.limited ? { status: 'limit' } : outcomeOf(text, result)
+}
+
+// Cùng một từ, dịch ở vai động từ ("to X") và danh từ ("the X"). Bản dịch chính không kèm
+// từ loại; so với hai bản này thì biết nó thuộc loại nào (xem meaningPos.ts).
+export async function translateAsVerbAndNoun(
+  word: string,
+): Promise<{ verb: string; noun: string } | null> {
+  const { text } = await googleTranslateRaw(`to ${word}\nthe ${word}`)
+  const [verb, noun] = (text ?? '').split('\n').map((line) => line.trim())
+  return verb && noun ? { verb: verb.replace(/^để /i, ''), noun } : null
 }
 
 // Trả null nếu lỗi/không dịch được (kể cả khi API trả lại đúng từ gốc tiếng Anh).
@@ -373,24 +387,62 @@ async function googleTranslateRaw(text: string): Promise<RawTranslation> {
   }
 }
 
-// MyMemory (dự phòng)
-async function myMemoryTranslateRaw(text: string): Promise<RawTranslation> {
+// MyMemory — API công khai, không cần key: tối đa 500 ký tự mỗi lần gọi và 5.000
+// ký tự mỗi ngày cho một địa chỉ mạng.
+const MYMEMORY_MAX_CHARS = 500
+
+// onlyprivate + mt: chỉ lấy bản dịch máy. Mặc định MyMemory ưu tiên kho câu do
+// người dùng góp, từ đơn và cụm ngắn hay ra nghĩa sai hẳn ("accessible" -> "dấu phẩy").
+async function myMemoryRaw(text: string, langpair: 'en|vi' | 'vi|en'): Promise<RawTranslation> {
   try {
-    const url =
-      'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=en|vi'
-    const res = await fetchWithTimeout(url)
-    if (!res.ok) return { reached: false, text: null }
-    const data = await res.json()
-    return raw(data?.responseData?.translatedText, text)
+    const parts = await Promise.all(
+      splitForMyMemory(text).map(async (part) => {
+        const url =
+          'https://api.mymemory.translated.net/get?mt=1&onlyprivate=1&q=' +
+          encodeURIComponent(part) +
+          '&langpair=' +
+          langpair
+        const res = await fetchWithTimeout(url)
+        const data = await res.json().catch(() => null)
+        const translated: unknown = data?.responseData?.translatedText
+        // Khi từ chối, MyMemory vẫn có thể trả HTTP 200 và đặt câu báo lỗi vào chính
+        // chỗ của bản dịch -> phải xem responseStatus, đừng tưởng đó là nghĩa.
+        const limited =
+          res.status === 429 ||
+          data?.quotaFinished === true ||
+          (typeof translated === 'string' && translated.startsWith('MYMEMORY WARNING'))
+        const ok = res.ok && !limited && Number(data?.responseStatus) === 200
+        return { limited, text: ok && typeof translated === 'string' ? translated.trim() : null }
+      }),
+    )
+    if (parts.some((p) => p.limited)) return { reached: false, text: null, limited: true }
+    // Thiếu một đoạn thì bỏ cả bài: bản dịch cụt mà trông như đủ còn tệ hơn báo lỗi
+    if (parts.some((p) => p.text === null)) return { reached: false, text: null }
+    return raw(parts.map((p) => p.text).join(' '), text)
   } catch {
     return { reached: false, text: null }
   }
 }
 
+// Cắt đoạn dài thành các phần vừa giới hạn: ưu tiên cuối câu, rồi tới khoảng trắng.
+function splitForMyMemory(text: string): string[] {
+  const parts: string[] = []
+  let rest = text.trim()
+  while (rest.length > MYMEMORY_MAX_CHARS) {
+    const head = rest.slice(0, MYMEMORY_MAX_CHARS)
+    const sentenceEnd = Math.max(...['. ', '! ', '? ', '\n'].map((mark) => head.lastIndexOf(mark)))
+    const at = sentenceEnd > 0 ? sentenceEnd + 1 : head.lastIndexOf(' ')
+    const end = at > 0 ? at : MYMEMORY_MAX_CHARS
+    parts.push(rest.slice(0, end).trim())
+    rest = rest.slice(end).trim()
+  }
+  return rest ? [...parts, rest] : parts
+}
+
 // ---------- Dịch NGƯỢC: Việt -> Anh (dùng khi import câu tiếng Việt) ----------
 // Cần internet. Bản có lý do khi không ra chữ — xem TranslateOutcome.
 export async function translateToEnglishDetailed(text: string): Promise<TranslateOutcome> {
-  const [google, memory] = await Promise.all([googleTranslateVERaw(text), myMemoryTranslateVERaw(text)])
+  const [google, memory] = await Promise.all([googleTranslateVERaw(text), myMemoryRaw(text, 'vi|en')])
   return outcomeOf(text, google, memory)
 }
 
@@ -413,19 +465,6 @@ async function googleTranslateVERaw(text: string): Promise<RawTranslation> {
     if (!Array.isArray(segs)) return { reached: false, text: null }
     const en = segs.map((s: unknown[]) => (typeof s?.[0] === 'string' ? s[0] : '')).join('')
     return raw(en, text)
-  } catch {
-    return { reached: false, text: null }
-  }
-}
-
-async function myMemoryTranslateVERaw(text: string): Promise<RawTranslation> {
-  try {
-    const url =
-      'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=vi|en'
-    const res = await fetchWithTimeout(url)
-    if (!res.ok) return { reached: false, text: null }
-    const data = await res.json()
-    return raw(data?.responseData?.translatedText, text)
   } catch {
     return { reached: false, text: null }
   }

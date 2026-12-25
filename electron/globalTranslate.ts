@@ -1,4 +1,4 @@
-import { BrowserWindow, clipboard, globalShortcut, screen, ipcMain } from 'electron'
+import { app, BrowserWindow, clipboard, globalShortcut, screen, ipcMain } from 'electron'
 import path from 'node:path'
 
 const DEBUG = false // bật log chẩn đoán ra stdout của main process
@@ -29,7 +29,7 @@ let hookStarted = false
 let listenersAttached = false
 let enabled = false
 // Phạm vi: 'system' = bôi chữ ở mọi app trên máy; 'app' = chỉ trong EngMaster
-// (popup bôi chữ của chính renderer lo, nên không cần hook chuột toàn cục).
+// (các cửa sổ EngMaster tự báo chữ vừa bôi, nên không cần hook chuột toàn cục).
 export type DesktopTranslateScope = 'system' | 'app'
 let scope: DesktopTranslateScope = 'system'
 let popupWin: BrowserWindow | null = null
@@ -134,7 +134,8 @@ function sendCopy() {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 // Cửa sổ chính có đang nhận tương tác tại vị trí con trỏ không?
-// (nếu có -> để popup TRONG app xử lý, không bật popup toàn cục để tránh trùng)
+// (nếu có -> chính nó báo chữ vừa bôi qua 'desktop-translate:show-text', hook bỏ
+// qua để khỏi hiện hai lần và khỏi phải mượn clipboard)
 function cursorOverMainWindow(): boolean {
   const win = getMainWindow()
   // Cửa sổ chính có thể đã bị đóng/hủy trong khi popup vẫn giữ app sống ->
@@ -420,6 +421,11 @@ function hidePopup(): boolean {
   return wasVisible
 }
 
+// Nhấn ra ngoài / Esc: đóng biểu tượng và thẻ chưa ghim, thẻ đã ghim thì giữ lại
+function dismissPopup() {
+  if (mode === 'icon' || (mode === 'card' && !pinned)) hidePopup()
+}
+
 // Có chữ mới để dịch. Thẻ đang ghim: cập nhật tại chỗ, không qua biểu tượng và
 // không dời thẻ. Còn lại: hiện biểu tượng cạnh vùng bôi.
 function presentText(text: string, nextAnchor: typeof anchor) {
@@ -495,8 +501,7 @@ function attachListeners(hook: Uiohook) {
     // bôi chữ ở app khác, và cũng không đóng popup.
     downInPopup = pointInPopup()
     if (downInPopup) return
-    // Nhấn ra ngoài: ẩn biểu tượng; thẻ chưa ghim thì đóng, đã ghim thì giữ lại
-    if (mode === 'icon' || (mode === 'card' && !pinned)) hidePopup()
+    dismissPopup()
   })
 
   hook.on('mouseup', (e) => {
@@ -562,6 +567,27 @@ export function initGlobalTranslate(opts: {
     if (!(mode === 'card' && pinned)) hidePopup()
   })
 
+  // Hook tắt (phạm vi "chỉ trong EngMaster") thì không ai báo cú nhấn ra ngoài. Theo
+  // dõi thẳng cửa sổ chính để biểu tượng/thẻ đóng theo đúng quy tắc của hook.
+  mw?.webContents.on('input-event', (_e, input) => {
+    if (hookStarted) return
+    if (input.type === 'mouseDown') dismissPopup()
+    else if (input.type === 'mouseWheel' && mode === 'icon') hidePopup()
+  })
+  mw?.webContents.on('before-input-event', (_e, input) => {
+    if (hookStarted || input.type !== 'keyDown') return
+    if (input.key === 'Escape') dismissPopup()
+    else if (mode === 'icon') hidePopup()
+  })
+  // Chuyển sang app khác: thẻ chưa ghim đừng nằm đè lên app đó. Chờ một nhịp vì bấm
+  // vào chính thẻ cũng làm cửa sổ chính mất focus.
+  app.on('browser-window-blur', () => {
+    if (hookStarted || mode === 'hidden') return
+    setTimeout(() => {
+      if (!hookStarted && !BrowserWindow.getFocusedWindow()) dismissPopup()
+    }, 100)
+  })
+
   // Renderer bật/tắt tính năng (đồng bộ từ trang Cài đặt)
   ipcMain.handle('desktop-translate:set', (_e, on: boolean) => setDesktopTranslateEnabled(on))
   ipcMain.handle('desktop-translate:scope', (_e, s: unknown) => setDesktopTranslateScope(s))
@@ -586,17 +612,32 @@ export function initGlobalTranslate(opts: {
     return hidePopup()
   })
 
-  // Cửa sổ riêng của EngMaster (thẻ "Nhắc chép câu") báo chữ vừa bôi -> hiện biểu
-  // tượng dịch ngay tại con trỏ. Cửa sổ đó không có popup bôi chữ như cửa sổ chính,
-  // nên ở phạm vi "chỉ trong EngMaster" (hook chuột tắt) trước đây bôi chữ không dịch.
-  // Hook đang chạy thì chính nó đã bắt cú bôi này — nhận thêm ở đây là hiện hai lần.
-  ipcMain.handle('desktop-translate:show-text', (_e, text: unknown) => {
-    if (!enabled || hookStarted || typeof text !== 'string') return false
+  // Cửa sổ của EngMaster (cửa sổ chính, thẻ "Nhắc chép câu") báo chữ vừa bôi -> hiện
+  // biểu tượng dịch ngay tại con trỏ, giống hệt khi bôi ở app khác.
+  // Hook đang chạy thì chính nó đã bắt cú bôi này — nhận thêm ở đây là hiện hai lần;
+  // trừ cửa sổ chính là chỗ hook bỏ qua.
+  // area: mép trên/dưới vùng bôi theo toạ độ trong trang (chỉ cửa sổ chính gửi).
+  ipcMain.handle('desktop-translate:show-text', (e, text: unknown, area?: unknown) => {
+    if (!enabled || typeof text !== 'string') return false
+    const main = getMainWindow()
+    const fromMain = !!main && !main.isDestroyed() && e.sender === main.webContents
+    if (hookStarted && !(fromMain && cursorOverMainWindow())) return false
     const t = text.trim()
     if (!looksTranslatable(t)) return false
     const p = screen.getCursorScreenPoint()
+    let top = p.y - LINE_HALF
+    let bottom = p.y + LINE_HALF
+    const { top: areaTop, bottom: areaBottom } = (area ?? {}) as { top?: unknown; bottom?: unknown }
+    if (fromMain && Number.isFinite(areaTop) && Number.isFinite(areaBottom)) {
+      // Toạ độ trong trang -> màn hình; phần đã cuộn khuất khỏi cửa sổ thì không tính
+      const b = main.getContentBounds()
+      const zoom = main.webContents.getZoomFactor()
+      const toScreen = (y: number) => clamp(b.y + y * zoom, b.y, b.y + b.height)
+      top = Math.min(p.y, toScreen(areaTop as number))
+      bottom = Math.max(p.y, toScreen(areaBottom as number))
+    }
     log('hiện biểu tượng (bôi chữ trong cửa sổ EngMaster):', t)
-    presentText(t, { x: p.x, y: p.y, top: p.y - LINE_HALF, bottom: p.y + LINE_HALF })
+    presentText(t, { x: p.x, y: p.y, top, bottom })
     return true
   })
 

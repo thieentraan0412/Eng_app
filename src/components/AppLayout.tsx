@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import Sidebar from './Sidebar'
 import Icon from './Icon'
 import TranslatePopup from './TranslatePopup'
+import AppSelectionTranslate from './AppSelectionTranslate'
 import WindowBar from './WindowBar'
 import { useWindowChrome } from '../contexts/WindowChromeContext'
 import { useAuth } from '../contexts/AuthContext'
@@ -451,7 +452,9 @@ export default function AppLayout() {
           onClose={() => setQuickTranslateOpen(false)}
         />
       )}
-      {translateEnabled && <TranslatePopup onSave={handleSaveWord} />}
+      {/* Desktop: cùng biểu tượng + thẻ như khi bôi ở app khác; web: popup trong trang */}
+      {translateEnabled &&
+        (isDesktop ? <AppSelectionTranslate /> : <TranslatePopup onSave={handleSaveWord} />)}
       {toast && <div className="app-toast">{toast}</div>}
     </div>
   )

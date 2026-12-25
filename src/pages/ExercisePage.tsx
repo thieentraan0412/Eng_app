@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { splitPos } from '../services/meaningPos'
 import { CloudApi, type Card, type Deck } from '../services/cloud/CloudApiClient'
 import { speak, ttsSupported } from '../services/tts'
 import { track } from '../services/studyTracker'
@@ -26,8 +27,12 @@ interface ExQuestion {
   options: Card[] // 1 đúng + tối đa 3 nhiễu, đã trộn
 }
 
+// Nghĩa để ra đề: bỏ nhãn "(n)" ở đầu. Loại từ đã hiện cạnh từ tiếng Anh rồi, để cả trong
+// đáp án thì nhìn nhãn là đoán ra; hai thẻ cùng nghĩa cũng phải tính là trùng.
+const meaningOf = (c: Card) => splitPos(c.meaning ?? '').text
+
 // Thẻ dùng được cho trắc nghiệm: phải có cả từ lẫn nghĩa
-const usable = (c: Card) => Boolean(c.word.trim() && (c.meaning ?? '').trim())
+const usable = (c: Card) => Boolean(c.word.trim() && meaningOf(c))
 
 // Trộn ngẫu nhiên (Fisher–Yates)
 function shuffle<T>(arr: T[]): T[] {
@@ -61,12 +66,12 @@ function buildQuiz(deckCards: Card[], pool: Card[]): ExQuestion[] {
   return shuffle(deckCards)
     .map((card) => {
       const words = new Set([card.word.trim().toLowerCase()])
-      const meanings = new Set([(card.meaning ?? '').trim().toLowerCase()])
+      const meanings = new Set([meaningOf(card).toLowerCase()])
       const distractors: Card[] = []
       for (const c of [...shuffle(deckCards), ...shuffle(pool)]) {
         if (distractors.length >= 3) break
         const w = c.word.trim().toLowerCase()
-        const m = (c.meaning ?? '').trim().toLowerCase()
+        const m = meaningOf(c).toLowerCase()
         if (c.id === card.id || words.has(w) || meanings.has(m)) continue
         words.add(w)
         meanings.add(m)
@@ -615,7 +620,7 @@ function VocabQuiz({
             {en2vi ? 'Chọn nghĩa tiếng Việt đúng' : 'Chọn từ tiếng Anh đúng'}
           </p>
           <p className="ex-word">
-            {en2vi ? q.card.word : q.card.meaning}
+            {en2vi ? q.card.word : meaningOf(q.card)}
             {en2vi && q.card.pos && <span className="ex-pos">{q.card.pos}</span>}
             {en2vi && ttsSupported && (
               <button
@@ -647,7 +652,7 @@ function VocabQuiz({
                 <span className="ex-key">{i + 1}</span>
                 <span className="ex-option-body">
                   <span className="ex-option-main">
-                    {en2vi ? c.meaning : c.word}
+                    {en2vi ? meaningOf(c) : c.word}
                     {!en2vi && c.pos && <span className="ex-pos">{c.pos}</span>}
                   </span>
                   {ex && <span className="ex-option-ex">“{ex}”</span>}
@@ -667,7 +672,7 @@ function VocabQuiz({
             </span>
             <div className="ex-banner-text">
               <strong>{isCorrect ? 'Chính xác!' : 'Chưa đúng'}</strong>
-              {!isCorrect && <span>Đáp án: {en2vi ? q.card.meaning : q.card.word}</span>}
+              {!isCorrect && <span>Đáp án: {en2vi ? meaningOf(q.card) : q.card.word}</span>}
             </div>
             <button className="ex-btn" onClick={goBack} disabled={idx === 0} title="Câu trước">
               <Icon name="left" />

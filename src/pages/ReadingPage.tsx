@@ -5,6 +5,7 @@ import {
   type Reading,
   type ReadingHighlight,
 } from '../services/cloud/CloudApiClient'
+import { withPos } from '../services/meaningPos'
 import { quickDecks } from '../services/recentDecks'
 import QuickDecks from '../components/QuickDecks'
 import { applyEnglishVoice, speak, ttsSupported } from '../services/tts'
@@ -605,7 +606,11 @@ function ReadingViewer({
           : undefined,
     }
     try {
-      await onSaveWord(entry, target || undefined)
+      // Bài đọc nhớ nghĩa gốc để lần sau mở lại còn khớp; thẻ trong bộ từ thì kèm từ loại
+      await onSaveWord(
+        { ...entry, meaning: withPos(selectedMeaningText, lookup.pos ? [lookup.pos] : []) },
+        target || undefined,
+      )
       const key = entry.word.trim().toLowerCase()
       persistSavedWords((current) => [
         entry,
@@ -866,7 +871,10 @@ function ReadingViewer({
   const activeDetailsGroup = lookup?.details?.groups.find(
     (group) => group.pos === lookup.activePos,
   )
-  const selectedMeaningText = lookup?.selectedMeanings.join('; ') ?? ''
+  const selectedMeaningText = withPos(
+    lookup?.selectedMeanings.join('; ') ?? '',
+    lookup?.pos ? [lookup.pos] : [],
+  )
   const isLookupSaved = Boolean(
     lookup &&
       savedInReading.some(

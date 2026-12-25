@@ -122,7 +122,10 @@ export interface EngMasterApi {
   openInQuickTranslate: (text: string) => Promise<boolean>
   saveDesktopTranslate: (entry: SaveEntry, deckId?: string) => Promise<boolean>
   closeDesktopTranslate: (force?: boolean) => Promise<boolean>
-  showDesktopTranslateText: (text: string) => Promise<boolean>
+  showDesktopTranslateText: (
+    text: string,
+    area?: { top: number; bottom: number },
+  ) => Promise<boolean>
 
   // Nhắc chép câu (cửa sổ câu lớn nổi trên mọi ứng dụng)
   setSentenceReminder: (opts: {

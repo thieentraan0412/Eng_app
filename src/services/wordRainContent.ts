@@ -1,6 +1,7 @@
 // Game Mưa từ — dựng danh sách từ để rơi từ bộ thẻ Từ vựng.
 // Mỗi mục có `key` (chữ thường, thứ người chơi phải gõ) và `text` (chữ hiển thị,
 // CÙNG ĐỘ DÀI với key — chỉ khác hoa/thường) để tô phần đã gõ theo đúng vị trí.
+import { splitPos } from './meaningPos'
 import type { Card } from './cloud/CloudApiClient'
 import type { RainEntry, RainMode } from './wordRain'
 import { sanitizeEnglishInput } from './englishInput'
@@ -54,7 +55,7 @@ export function cleanWord(raw: string): string {
 
 /** Nghĩa ngắn để hiện khi từ đang rơi: dòng đầu, bỏ nhãn từ loại ở đầu, ≤ 40 ký tự. */
 export function cleanMeaning(raw: string | null | undefined): string {
-  let s = tidy((raw || '').split(/\r?\n/)[0] || '')
+  let s = splitPos(tidy((raw || '').split(/\r?\n/)[0] || '')).text
   // "(n) …", "(adj): …", "n. …", "v: …", "[noun] …"
   s = s.replace(/^\s*[([]?\s*(n|v|adj|adv|prep|conj|phr|phrv|pron|noun|verb|adjective|adverb)\s*[)\].:]+\s*/i, '')
   s = s.replace(/^[-–:•\s]+/, '').trim()

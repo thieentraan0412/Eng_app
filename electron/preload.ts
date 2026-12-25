@@ -188,10 +188,13 @@ contextBridge.exposeInMainWorld('api', {
   // chính thẻ; không force thì thẻ đang ghim được giữ lại.
   closeDesktopTranslate: (force?: boolean): Promise<boolean> =>
     ipcRenderer.invoke('desktop-translate:close', force === true),
-  // (Thẻ Nhắc chép câu) Báo chữ vừa bôi -> main hiện popup dịch tại con trỏ khi hook
-  // chuột toàn cục không chạy (phạm vi "chỉ trong EngMaster"). true = đã hiện popup.
-  showDesktopTranslateText: (text: string): Promise<boolean> =>
-    ipcRenderer.invoke('desktop-translate:show-text', text),
+  // (Cửa sổ chính, thẻ Nhắc chép câu) Báo chữ vừa bôi -> main hiện popup dịch tại con
+  // trỏ. area = mép trên/dưới vùng bôi trong trang, để thẻ không che chữ. Trả về true
+  // nếu đã hiện; false khi tính năng tắt hoặc hook chuột toàn cục đã tự bắt cú bôi này.
+  showDesktopTranslateText: (
+    text: string,
+    area?: { top: number; bottom: number },
+  ): Promise<boolean> => ipcRenderer.invoke('desktop-translate:show-text', text, area),
 
   // ----- Nhắc chép câu: thẻ luyện câu nổi trên mọi ứng dụng -----
   // (Cửa sổ chính) Bật/tắt + thời lượng chờ/hiện mỗi lượt

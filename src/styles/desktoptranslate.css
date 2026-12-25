@@ -490,31 +490,6 @@ body.popup-body {
   font-size: 12.5px;
   color: var(--muted);
 }
-/* Nghĩa từng từ: 2 cột cặp từ — nghĩa, đọc theo hàng đúng thứ tự trong câu */
-.dt-gloss {
-  margin: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px 14px;
-  font-size: 13px;
-}
-.dt-gloss-item {
-  display: flex;
-  gap: 10px;
-  min-width: 0;
-}
-.dt-gloss dt {
-  flex: 0 0 auto;
-  font-weight: 600;
-}
-.dt-gloss dd {
-  margin: 0;
-  min-width: 0;
-  color: var(--text-soft);
-}
-.dt-gloss dd.none {
-  color: var(--muted);
-}
 .dt-err {
   display: flex;
   align-items: center;
@@ -603,6 +578,7 @@ body.popup-body {
 .dt-foot {
   flex: 0 0 auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* tên bộ dài thì cắt bớt, không đẩy nút Lưu ra ngoài thẻ */
   gap: 8px;
   padding: 10px 12px 12px 14px;
   border-top: 1px solid var(--border);
@@ -649,6 +625,7 @@ body.popup-body .dt-root input.dt-input {
 }
 /* Lưu nhanh: các bộ vừa dùng, luôn đúng một hàng — tên dài thì cắt bớt */
 .dt-quick {
+  position: relative; /* neo tên đầy đủ (.dt-quick-full) */
   display: flex;
   align-items: center;
   gap: 5px;
@@ -663,8 +640,9 @@ body.popup-body .dt-root input.dt-input {
   color: var(--text-soft);
 }
 .dt-quick .dt-chip {
-  flex: 0 1 auto;
+  flex: 1 1 0; /* chia đều chỗ: tên ngắn hiện đủ, phần dư nhường cho tên dài */
   min-width: 0;
+  max-width: max-content;
   padding: 0 7px;
   gap: 4px;
 }
@@ -693,6 +671,25 @@ body.popup-body .dt-root input.dt-input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Tên bộ bị cắt: hiện đủ ở phía TRÊN hàng nút (trùm vừa ô Nghĩa lưu), chừa ô chọn
+   bộ và nút Lưu phía dưới */
+.dt-quick-full {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  bottom: calc(100% + 8px);
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--surface);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 .dt-quick-done {
   display: flex;
