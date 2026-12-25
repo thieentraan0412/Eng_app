@@ -9,14 +9,16 @@ import { parseVocab, visibleText } from '../../supabase/functions/chat/vocab.ts'
 
 const VOCAB = '\n\n```vocab\n[{"word":"attend","pos":"v","meaning":"tham dự","example":"I attend."}]\n```'
 
-// Kịch bản AI: số = mã lỗi HTTP; mảng = các đoạn chữ; 'CUT' = đứt; 'HANG' = treo
+// Kịch bản AI: số = mã lỗi HTTP; mảng = các đoạn chữ; 'CUT' = đứt; 'HANG' = treo.
+// { plan, headers, body, usage } = kịch bản kèm hạn mức AI báo về
 function ai(script) {
   const calls = []
   const fetch = async (url, init) => {
     const name = url.includes('groq') ? 'groq' : 'gemini'
     calls.push({ name, body: JSON.parse(init.body) })
-    const plan = typeof script[name] === 'function' ? script[name](calls) : script[name]
-    if (typeof plan === 'number') return new Response('{}', { status: plan })
+    const step = typeof script[name] === 'function' ? script[name](calls) : script[name]
+    const { plan = step, headers, body = {}, usage } = step
+    if (typeof plan === 'number') return new Response(JSON.stringify(body), { status: plan, headers })
     const enc = new TextEncoder()
     return new Response(new ReadableStream({
       async start(c) {
@@ -27,16 +29,16 @@ function ai(script) {
           c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: part } }] })}\n\n`))
           await new Promise((r) => setTimeout(r, 1))
         }
-        c.enqueue(enc.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'))
+        c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], ...(usage ? { x_groq: { usage } } : {}) })}\n\ndata: [DONE]\n\n`))
         c.close()
       },
-    }))
+    }), { headers })
   }
   return { fetch, calls }
 }
 
 function setup(script) {
-  const threads = new Map(), messages = [], logs = [], work = []
+  const threads = new Map(), messages = [], logs = [], work = [], aiCalls = []
   let clock = 0
   const db = {
     userId: async (t) => ({ tokA: 'A', tokB: 'B' })[t] ?? null,
@@ -55,6 +57,7 @@ function setup(script) {
       return m
     },
     deleteMessage: async (id) => { messages.splice(messages.findIndex((m) => m.id === id), 1) },
+    saveAiCall: async (row) => { aiCalls.push(row) },
   }
   const mock = ai(script)
   const deps = {
@@ -67,7 +70,7 @@ function setup(script) {
   }), deps)
   const events = async (res) => (await res.text()).split('\n\n').filter(Boolean).map((l) => JSON.parse(l.slice(6)))
   const msg = (message = 'Câu hỏi bí mật') => ({ threadId: randomUUID(), messageId: randomUUID(), message })
-  return { threads, messages, logs, work, calls: mock.calls, deps, raw, events, msg }
+  return { threads, messages, logs, work, aiCalls, calls: mock.calls, deps, raw, events, msg }
 }
 const shown = (ev) => ev.filter((e) => e.type === 'delta').map((e) => e.text).join('')
 
@@ -266,6 +269,68 @@ test('nhật ký không chứa nội dung chat', async () => {
   await s.events(await s.raw(s.msg()))
   assert.equal(s.logs.length, 2)
   assert.doesNotMatch(JSON.stringify(s.logs), /bí mật/)
+})
+
+// ---------- Nhật ký gọi AI cho trang Thống kê ----------
+const seconds = (iso) => Math.round((Date.parse(iso) - Date.now()) / 1000)
+const groqHeaders = (left, more = {}) => ({ 'x-ratelimit-limit-requests': '100', 'x-ratelimit-remaining-requests': String(left), ...more })
+
+test('ghi lượt còn lại do Groq báo, token trừ phần lấy từ bộ nhớ đệm, không kèm nội dung', async () => {
+  const s = setup({ groq: { plan: ['Trả lời bí mật'], headers: groqHeaders(63), usage: { total_tokens: 1500, prompt_tokens_details: { cached_tokens: 400 } } } })
+  await s.events(await s.raw(s.msg()))
+  assert.deepEqual(s.aiCalls, [{ provider: 'groq', model: 'openai/gpt-oss-120b', error: null, tokens: 1100, day_limit: 100, day_left: 63, retry_at: null }])
+})
+
+test('Groq hết lượt: ghi giờ gọi lại được, Gemini trả lời thay cũng được ghi', async () => {
+  const s = setup({ groq: { plan: 429, headers: groqHeaders(0, { 'retry-after': '864' }) }, gemini: ['OK'] })
+  const ev = await s.events(await s.raw(s.msg()))
+  assert.equal(ev.at(-1).message.content, 'OK')
+  const [groq, gemini] = s.aiCalls
+  assert.deepEqual([groq.error, groq.day_limit, groq.day_left, seconds(groq.retry_at)], ['http_429', 100, 0, 864])
+  assert.deepEqual(gemini, { provider: 'gemini', model: 'gemini-3.5-flash-lite', error: null, tokens: null, day_limit: null, day_left: null, retry_at: null })
+})
+
+test('Gemini hết lượt ngày: đọc hạn mức trong thân lỗi; giới hạn theo phút thì không tính là hết ngày', async () => {
+  const fail = (quotaId, quotaValue, retryDelay) => ({ error: { code: 429, details: [
+    { '@type': 'type.googleapis.com/google.rpc.Help' },
+    { violations: [{ quotaId, quotaDimensions: { model: 'gemini-3.5-flash-lite' }, quotaValue }] }, { retryDelay }] } })
+  const day = fail('GenerateRequestsPerDayPerProjectPerModel-FreeTier', '500', '86260s')
+  for (const [body, want] of [[[day], [500, 0, 86260]], [day, [500, 0, 86260]],
+    [[fail('GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '15', '37.5s')], [null, null, 37]]]) {
+    const s = setup({ groq: 500, gemini: { plan: 429, body } })
+    assert.deepEqual((await s.events(await s.raw(s.msg()))).at(-1), { type: 'error', error: 'busy' })
+    const c = s.aiCalls[1]
+    assert.deepEqual([c.error, c.day_limit, c.day_left, seconds(c.retry_at)], ['http_429', ...want])
+  }
+  // Thân lỗi lạ: vẫn là 429, không hỏng gì
+  for (const body of [null, 'x', [], { error: {} }, { error: { details: [{ violations: [{}] }] } }]) {
+    const s = setup({ groq: 500, gemini: { plan: 429, body } })
+    await s.events(await s.raw(s.msg()))
+    assert.deepEqual([s.aiCalls[1].error, s.aiCalls[1].day_left, s.aiCalls[1].retry_at], ['http_429', null, null])
+  }
+})
+
+test('đứt giữa chừng hoặc bấm Dừng vẫn ghi lượt còn lại', async () => {
+  const s = setup({ groq: { plan: ['Một nửa', 'CUT'], headers: groqHeaders(40) } })
+  await s.events(await s.raw(s.msg()))
+  const t = setup({ groq: { plan: ['Một nửa', 'HANG'], headers: groqHeaders(39) } })
+  t.deps.timeouts = { first: 5000, idle: 5000 }
+  const reader = (await t.raw(t.msg())).body.getReader()
+  await reader.read()
+  await reader.cancel()
+  await Promise.all(t.work)
+  assert.deepEqual([...s.aiCalls, ...t.aiCalls].map((c) => [c.error, c.day_left]), [['interrupted', 40], ['cancelled', 39]])
+})
+
+test('không ghi được nhật ký (chưa chạy SQL) thì vẫn trả lời, và chờ ghi xong mới tắt hàm', async () => {
+  const s = setup({ groq: ['Chào'] })
+  let finish
+  s.deps.db.saveAiCall = () => new Promise((_, no) => { finish = () => no(new Error('db PGRST205 ai_usage')) })
+  const ev = await s.events(await s.raw(s.msg()))
+  assert.equal(ev.at(-1).message.content, 'Chào') // không phải chờ ghi nhật ký
+  finish()
+  await Promise.all(s.work)
+  assert.deepEqual(s.logs.at(-1), { event: 'usage_failed', reason: 'db PGRST205 ai_usage' })
 })
 
 test('tách từ vựng: các kiểu AI hay viết', () => {

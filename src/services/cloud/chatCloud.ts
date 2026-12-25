@@ -69,6 +69,18 @@ export interface ChatMessage {
   created_at: string
 }
 
+/** Một lần gọi AI (bảng ai_usage, do Edge Function ghi, không kèm nội dung chat) */
+export interface AiCall {
+  created_at: string
+  provider: string
+  model: string
+  error: string | null
+  tokens: number | null
+  day_limit: number | null // lượt/ngày do AI báo
+  day_left: number | null // lượt còn lại ngay sau lần gọi này
+  retry_at: string | null // bị từ chối vì hết hạn mức: lúc gọi lại được
+}
+
 /** Số tin tối đa tải về khi mở một cuộc trò chuyện */
 export const MESSAGE_PAGE = 200
 export const MAX_MESSAGE = 2000
@@ -86,6 +98,21 @@ export async function hasChatAccess(): Promise<boolean> {
   const { data, error } = await supabase.from('chat_access').select('user_id').limit(1)
   if (error) throw error
   return data.length > 0
+}
+
+/** Các lần gọi AI trong 2 ngày qua, mới trước cũ sau; lâu không dùng thì chỉ lần cuối cùng */
+export async function listAiCalls(): Promise<AiCall[]> {
+  const newest = () =>
+    supabase
+      .from('ai_usage')
+      .select('created_at, provider, model, error, tokens, day_limit, day_left, retry_at')
+      .order('created_at', { ascending: false })
+  const recent = await newest().gte('created_at', new Date(Date.now() - 2 * 86_400_000).toISOString())
+  if (recent.error) throw recent.error
+  if (recent.data.length) return recent.data
+  const last = await newest().limit(1)
+  if (last.error) throw last.error
+  return last.data
 }
 
 export async function listThreads(): Promise<ChatThread[]> {

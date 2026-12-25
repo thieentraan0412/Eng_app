@@ -7,8 +7,10 @@ import {
   type DueBucket,
   type DeckStat,
 } from '../services/cloud/CloudApiClient'
-import { errText } from '../services/cloud/cloudError'
+import { hasChatAccess, listAiCalls, type AiCall } from '../services/cloud/chatCloud'
+import { errText, isMissingSchema } from '../services/cloud/cloudError'
 import { getUsageStats, resetRequestStats, type UsageStats } from '../services/usageStats'
+import AiQuotaCard from '../components/AiQuotaCard'
 import Heatmap from '../components/Heatmap'
 import Icon from '../components/Icon'
 import '../styles/usage.css'
@@ -49,6 +51,8 @@ export default function UsagePage() {
   const [retention, setRetention] = useState<Retention | null>(null)
   const [forecast, setForecast] = useState<DueBucket[] | null>(null)
   const [deckStats, setDeckStats] = useState<DeckStat[] | null>(null)
+  // null: tài khoản không có Trợ lý; 'setup': chưa chạy bản chatbot.sql có bảng ai_usage
+  const [aiCalls, setAiCalls] = useState<AiCall[] | 'setup' | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -60,6 +64,10 @@ export default function UsagePage() {
     CloudApi.retention(30).then(setRetention).catch(() => setRetention(null))
     CloudApi.dueForecast(7).then(setForecast).catch(() => setForecast(null))
     CloudApi.statsByDeck().then(setDeckStats).catch(() => setDeckStats(null))
+    hasChatAccess()
+      .then((ok) => (ok ? listAiCalls() : null))
+      .then(setAiCalls)
+      .catch((e) => setAiCalls(isMissingSchema(e, 'ai_usage') ? 'setup' : null))
     try {
       setDb(await CloudApi.getDbStats())
       setUsage(getUsageStats())
@@ -147,6 +155,8 @@ export default function UsagePage() {
           </div>
         </section>
       )}
+
+      {aiCalls && <AiQuotaCard calls={aiCalls} />}
 
       {/* ---------------------------------------------------- Heatmap */}
       <section className="us-card">

@@ -488,6 +488,44 @@ button.us-hint:hover {
   color: var(--muted);
 }
 
+/* ---------- Hạn mức AI còn lại: ba cột giống nhau ---------- */
+.us-ai {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px clamp(16px, 2.6vw, 32px);
+}
+.us-ai-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px; /* có hay không có nhãn "Sắp hết" thì số vẫn thẳng hàng */
+  margin-bottom: 3px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+.us-ai .us-bar {
+  display: block;
+  margin-top: 9px;
+}
+.us-ai .us-note {
+  color: var(--text-soft);
+}
+.us-ai-setup {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-soft);
+}
+.us-ai .us-badge {
+  color: color-mix(in srgb, var(--warn) 45%, var(--text));
+}
+.us-ai .us-badge.red {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 34%, var(--border));
+  color: color-mix(in srgb, var(--danger) 60%, var(--text));
+}
+
 /* ---------- Số liệu lớn trong thẻ ---------- */
 .us-big-row {
   display: flex;
@@ -551,7 +589,8 @@ button.us-hint:hover {
   .us-stat-value {
     font-size: 23px;
   }
-  .us-row2 {
+  .us-row2,
+  .us-ai {
     grid-template-columns: 1fr;
   }
   .us-card-head {

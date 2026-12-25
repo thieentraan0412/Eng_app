@@ -50,6 +50,10 @@ function supabaseDb(client2) {
     async deleteMessage(id, userId) {
       const { error } = await client2.from("chat_messages").delete().eq("id", id).eq("user_id", userId);
       check(error);
+    },
+    async saveAiCall(row) {
+      const { error } = await client2.from("ai_usage").insert(row);
+      check(error);
     }
   };
 }
@@ -232,6 +236,30 @@ var forGrading = (p) => ({
   // Groq không cho dùng chế độ JSON cùng lúc với chữ chạy dần
   extra: { ...p.extra, max_tokens: 3e3, ...p.name === "gemini" ? { response_format: { type: "json_object" } } : {} }
 });
+var NO_QUOTA = { dayLimit: null, dayLeft: null, retryAfter: null };
+async function readQuota(res) {
+  const int = (value) => {
+    const n = parseInt(value ?? "", 10);
+    return Number.isNaN(n) ? null : n;
+  };
+  const quota = {
+    dayLimit: int(res.headers.get("x-ratelimit-limit-requests")),
+    dayLeft: int(res.headers.get("x-ratelimit-remaining-requests")),
+    retryAfter: int(res.headers.get("retry-after"))
+  };
+  if (res.status !== 429 || quota.dayLimit !== null) return quota;
+  try {
+    const details = [await res.json()].flat()[0].error.details;
+    const day = details.flatMap((d) => d.violations ?? []).find((v) => v.quotaId.includes("PerDay"));
+    return {
+      dayLimit: int(day?.quotaValue),
+      dayLeft: day ? 0 : null,
+      retryAfter: int(details.find((d) => d.retryDelay)?.retryDelay)
+    };
+  } catch {
+    return quota;
+  }
+}
 function buildProviders(env2) {
   const all = [
     {
@@ -277,6 +305,7 @@ async function streamChat(p, messages, onText, opts) {
       body: JSON.stringify({ model: p.model, messages, stream: true, ...p.extra }),
       signal: ctrl.signal
     });
+    opts.onQuota?.(await readQuota(res));
     if (!res.ok || !res.body) {
       await res.body?.cancel().catch(() => {
       });
@@ -298,7 +327,8 @@ async function streamChat(p, messages, onText, opts) {
         onText(choice.delta.content);
       }
       if (choice?.finish_reason) finish = choice.finish_reason;
-      tokens = event.usage?.total_tokens ?? event.x_groq?.usage?.total_tokens ?? tokens;
+      const usage = event.usage ?? event.x_groq?.usage;
+      if (usage?.total_tokens) tokens = usage.total_tokens - (usage.prompt_tokens_details?.cached_tokens ?? 0);
     };
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     for (; ; ) {
@@ -466,6 +496,7 @@ async function answer(turns, threadId, userId, deps2, send, signal, practice) {
     let tokens = null;
     let error = null;
     let reply = null;
+    let quota = NO_QUOTA;
     const provider = grading ? forGrading(p) : p;
     try {
       const result = await streamChat(provider, turns, (text2) => {
@@ -477,7 +508,9 @@ async function answer(turns, threadId, userId, deps2, send, signal, practice) {
           send({ type: "delta", text: visible.slice(sent) });
           sent = visible.length;
         }
-      }, { fetch: deps2.fetch, signal, timeouts: deps2.timeouts });
+      }, { fetch: deps2.fetch, signal, timeouts: deps2.timeouts, onQuota: (q) => {
+        quota = q;
+      } });
       finish = result.finish;
       tokens = result.tokens;
       if (!finish) error = "interrupted";
@@ -506,6 +539,15 @@ async function answer(turns, threadId, userId, deps2, send, signal, practice) {
       vocab: vocab.status,
       ...practice ? { practice: practice.kind } : {}
     });
+    deps2.waitUntil(deps2.db.saveAiCall({
+      provider: p.name,
+      model: p.model,
+      error,
+      tokens,
+      day_limit: quota.dayLimit,
+      day_left: quota.dayLeft,
+      retry_at: quota.retryAfter === null ? null : new Date(Date.now() + quota.retryAfter * 1e3).toISOString()
+    }).catch((e) => deps2.log({ event: "usage_failed", reason: e instanceof Error ? e.message : "unknown" })));
     if (error === "cancelled") {
       const partial = full.slice(0, sent).trim();
       if (partial) await deps2.db.saveAnswer(threadId, userId, partial, { stopped: true });

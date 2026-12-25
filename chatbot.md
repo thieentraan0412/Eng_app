@@ -80,12 +80,14 @@ File mới: `supabase/chatbot.sql`, đồng thời bổ sung vào `schema.sql`.
 | `chat_threads` | `id`, `user_id`, `title`, `created_at`, `updated_at` | Chủ sở hữu đọc, sửa, xóa |
 | `chat_messages` | `id`, `thread_id`, `user_id`, `role`, `content`, `data` (jsonb), `created_at` | Chủ sở hữu đọc, xóa; chỉ Edge Function ghi |
 | `chat_access` | `user_id`, `created_at` | Chủ sở hữu đọc; chỉ thêm được bằng SQL |
+| `ai_usage` | `provider`, `model`, `error`, `tokens`, `day_limit`, `day_left`, `retry_at`, `created_at` | Tài khoản trong `chat_access` đọc; chỉ Edge Function ghi |
 
 - `data` chứa các từ vựng bot gợi ý, để hiện nút lưu.
 - `chat_access` chỉ có một dòng là tài khoản của chủ dự án. Vẫn cần bảng này vì app cho phép đăng ký tự do: không có nó, ai tạo tài khoản cũng dùng được chatbot.
 - Không tự động xóa tin nhắn cũ.
 - Không giới hạn số tin mỗi ngày. Chatbot chỉ dừng khi cả Groq và Gemini đều hết lượt miễn phí, và không phát sinh phí.
 - Xóa hội thoại thì xóa luôn tin nhắn (`on delete cascade`).
+- `ai_usage` ghi mỗi lần gọi AI một dòng, không kèm nội dung chat, để trang Thống kê tính hạn mức còn lại (bước 4c). 100 lượt/ngày thì cả năm khoảng 5 MB nên không cần dọn.
 
 ## 6. Edge Function
 
@@ -106,7 +108,7 @@ File mới: `supabase/functions/chat/index.ts`.
 
 **Secret bắt buộc:** `GROQ_API_KEY`, `GEMINI_API_KEY`. Muốn đổi model thì đặt thêm `CHAT_PRIMARY_MODEL` (Groq) hoặc `CHAT_FALLBACK_MODEL` (Gemini). Đổi model không cần phát hành lại app.
 
-**Nhật ký** chỉ ghi nhà cung cấp, thời gian, số token và mã lỗi; không ghi nội dung chat.
+**Nhật ký** chỉ ghi nhà cung cấp, thời gian, số token và mã lỗi; không ghi nội dung chat. Các số này và hạn mức AI báo về được ghi thêm vào bảng `ai_usage`; ghi hỏng thì bỏ qua, câu trả lời không bị ảnh hưởng.
 
 ## 7. Prompt và dữ liệu trả về
 
@@ -168,12 +170,14 @@ Nội dung bot hiển thị qua React như chữ thường, chỉ hỗ trợ in 
 - `src/services/cloud/chatCloud.ts`: hội thoại, tin nhắn, gọi hàm, đọc SSE
 - `src/pages/ChatPage.tsx`, `src/styles/chat.css`
 - `src/components/chat/`: `ThreadList`, `MessageList`, `Composer`
+- `src/components/AiQuotaCard.tsx`, `src/services/aiQuota.ts`: thẻ "Hạn mức AI còn lại" và cách tính
 
 **File sửa**
 
 - `src/pages/pages.ts`: thêm `PageKey` là `chat` và mục sidebar
 - `src/components/AppLayout.tsx`: hiển thị trang, thêm vào `STUDY_PAGES`
 - `src/components/Icon.tsx`: icon trợ lý nếu chưa có
+- `src/pages/UsagePage.tsx`, `src/styles/usage.css`: hiện thẻ "Hạn mức AI còn lại"
 - `supabase/schema.sql`, `supabase/HUONG_DAN_SETUP.md`
 
 ## 10. Checklist thực hiện
@@ -300,6 +304,26 @@ Bài lưu trong `chat_messages.data.practice`, không cần sửa database.
 - [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard (bản có phiếu nộp bài)
 - [ ] **(Bạn)** Luyện thử vài câu bằng tài khoản thật
 
+### Bước 4c. Hạn mức AI còn lại ở trang Thống kê
+
+Thẻ này chỉ để xem, không giới hạn số tin. Tài khoản không có Trợ lý thì không thấy thẻ.
+
+| Số | Lấy từ đâu | Độ chính xác |
+|---|---|---|
+| Lượt Groq | Groq báo trong header của mỗi phản hồi; app cộng thêm phần đã hồi từ lúc đó | Đúng ở lần gọi cuối |
+| Token Groq (200.000/ngày) | App cộng token của từng lần gọi, trừ phần đã hồi | Gần đúng, vì Groq không báo số này |
+| Lượt Gemini (500/ngày) | App đếm từ 0 giờ Thái Bình Dương (15:00 giờ Việt Nam, mùa hè là 14:00) | Gần đúng, vì Google chỉ báo khi đã hết lượt |
+
+- Hạn mức Groq hồi dần chứ không đặt lại lúc nửa đêm: 100 lượt/ngày thì cứ 14,4 phút hồi 1 lượt. Tài liệu Groq không nói rõ điều này; suy ra từ số liệu trong header và trong thông báo hết hạn mức thật.
+- Dùng cùng key ở nơi khác thì token Groq và lượt Gemini không được đếm.
+
+- [x] Edge Function ghi mỗi lần gọi AI vào `ai_usage`
+- [x] App: thẻ "Hạn mức AI còn lại", báo khi sắp hết, tạm hết và giờ dùng lại được
+- [x] Thử bằng AI giả lập (`handler.test.mjs`, `quota.test.mjs` trong `scripts/chatbot-eval/`)
+- [ ] **(Bạn)** Chạy lại `supabase/chatbot.sql` trong SQL Editor
+- [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard
+- [ ] **(Bạn)** Nhắn Trợ lý một tin rồi mở Thống kê, thấy thẻ có số
+
 ### Bước 5. Kiểm thử
 
 - [ ] Chạy lại 30 tin mẫu qua Edge Function
@@ -362,6 +386,7 @@ Bước tiếp theo: nhắn thử bằng tài khoản thật, rồi kiểm thử
 - Gemini: [hạn mức](https://aistudio.google.com/docs/rate-limits), [giá](https://aistudio.google.com/docs/pricing), [điều khoản](https://aistudio.google.com/docs/terms), [endpoint kiểu OpenAI](https://aistudio.google.com/docs/openai)
 - Số lượt Gemini không chính thức: [aifreeapi.com](https://www.aifreeapi.com/en/posts/gemini-api-rate-limits-per-tier), [imisofts.com](https://imisofts.com/blog/gemini-api-free-tier-limits/)
 - Groq: [hạn mức](https://console.groq.com/docs/rate-limits), [chính sách dữ liệu](https://console.groq.com/docs/your-data)
+- Thông báo hết hạn mức thật: [Gemini 500 lượt/ngày](https://discuss.ai.google.dev/t/free-tier-daily-quota-not-reset-at-midnight-pacific-on-2-nov-2026-429-limit-500-after-one-request-gemini-3-5-flash-lite/197849), [Groq 200.000 token/ngày](https://meta.discourse.org/t/ai-exceeds-llm-token-thresholds-randomly-and-unpredictably/402334/4)
 - OpenRouter: [hạn mức](https://openrouter.ai/docs/api-reference/limits)
 - Cloudflare: [giá Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 - Supabase: [giới hạn Edge Functions](https://supabase.com/docs/guides/functions/limits), [giá Edge Functions](https://supabase.com/docs/guides/functions/pricing), [giá chung](https://supabase.com/pricing)

@@ -18,6 +18,17 @@ export interface MessageRow {
   created_at: string
 }
 
+/** Một lần gọi AI, không kèm nội dung. Tên trường trùng cột của bảng ai_usage. */
+export interface AiCallRow {
+  provider: string
+  model: string
+  error: string | null
+  tokens: number | null
+  day_limit: number | null
+  day_left: number | null
+  retry_at: string | null
+}
+
 export interface ChatDb {
   userId(token: string): Promise<string | null>
   hasAccess(userId: string): Promise<boolean>
@@ -29,6 +40,8 @@ export interface ChatDb {
   recentMessages(threadId: string, userId: string): Promise<MessageRow[]>
   saveAnswer(threadId: string, userId: string, content: string, data: MessageData): Promise<MessageRow>
   deleteMessage(id: string, userId: string): Promise<void>
+  /** Ghi một lần gọi AI để trang Thống kê tính lượt còn lại. */
+  saveAiCall(row: AiCallRow): Promise<void>
 }
 
 const COLUMNS = 'id, role, content, data, created_at'
@@ -89,6 +102,10 @@ export function supabaseDb(client: SupabaseClient): ChatDb {
     },
     async deleteMessage(id, userId) {
       const { error } = await client.from('chat_messages').delete().eq('id', id).eq('user_id', userId)
+      check(error)
+    },
+    async saveAiCall(row) {
+      const { error } = await client.from('ai_usage').insert(row)
       check(error)
     },
   }

@@ -12,7 +12,7 @@ import {
   reviewInput, reviewPrompt, reviewText, usedSentences,
 } from './practice.ts'
 import { SYSTEM_PROMPT } from './prompt.ts'
-import { type ChatTurn, forGrading, type Provider, ProviderError, streamChat, type Timeouts } from './provider.ts'
+import { type ChatTurn, forGrading, NO_QUOTA, type Provider, ProviderError, streamChat, type Timeouts } from './provider.ts'
 import { parseVocab, visibleText, withVocab } from './vocab.ts'
 
 export const MAX_MESSAGE = 2000
@@ -165,6 +165,7 @@ async function answer(
     let tokens: number | null = null
     let error: string | null = null
     let reply: PracticeReply | null = null
+    let quota = NO_QUOTA
     const provider = grading ? forGrading(p) : p
     try {
       const result = await streamChat(provider, turns, (text) => {
@@ -176,7 +177,7 @@ async function answer(
           send({ type: 'delta', text: visible.slice(sent) })
           sent = visible.length
         }
-      }, { fetch: deps.fetch, signal, timeouts: deps.timeouts })
+      }, { fetch: deps.fetch, signal, timeouts: deps.timeouts, onQuota: (q) => { quota = q } })
       finish = result.finish
       tokens = result.tokens
       if (!finish) error = 'interrupted'
@@ -199,6 +200,12 @@ async function answer(
       firstMs, totalMs: Date.now() - started, vocab: vocab.status,
       ...(practice ? { practice: practice.kind } : {}),
     })
+    // Ghi ngầm: chưa chạy SQL hay database lỗi thì vẫn phải trả lời bình thường
+    deps.waitUntil(deps.db.saveAiCall({
+      provider: p.name, model: p.model, error, tokens,
+      day_limit: quota.dayLimit, day_left: quota.dayLeft,
+      retry_at: quota.retryAfter === null ? null : new Date(Date.now() + quota.retryAfter * 1000).toISOString(),
+    }).catch((e) => deps.log({ event: 'usage_failed', reason: e instanceof Error ? e.message : 'unknown' })))
 
     if (error === 'cancelled') {
       // Giữ phần đã hiện để lịch sử khớp với những gì người dùng thấy

@@ -25,6 +25,43 @@ export interface Timeouts {
   idle: number // chờ giữa hai đoạn chữ
 }
 
+/** Hạn mức do AI báo kèm phản hồi; null = bên đó không nói */
+export interface Quota {
+  dayLimit: number | null // lượt mỗi ngày
+  dayLeft: number | null // lượt còn lại ngay sau lần gọi này
+  retryAfter: number | null // bị từ chối vì hết hạn mức: số giây phải chờ
+}
+export const NO_QUOTA: Quota = { dayLimit: null, dayLeft: null, retryAfter: null }
+
+/** Groq ghi hạn mức vào header của mọi phản hồi; Gemini chỉ nói trong thân lỗi 429 */
+async function readQuota(res: Response): Promise<Quota> {
+  const int = (value: string | null | undefined) => {
+    const n = parseInt(value ?? '', 10)
+    return Number.isNaN(n) ? null : n
+  }
+  const quota: Quota = {
+    dayLimit: int(res.headers.get('x-ratelimit-limit-requests')),
+    dayLeft: int(res.headers.get('x-ratelimit-remaining-requests')),
+    retryAfter: int(res.headers.get('retry-after')),
+  }
+  if (res.status !== 429 || quota.dayLimit !== null) return quota
+  try {
+    // [{error:{details:[{violations:[{quotaId:'…PerDay…',quotaValue:'500'}]},{retryDelay:'86260s'}]}}]
+    const details = [await res.json()].flat()[0].error.details as {
+      violations?: { quotaId: string; quotaValue: string }[]
+      retryDelay?: string
+    }[]
+    const day = details.flatMap((d) => d.violations ?? []).find((v) => v.quotaId.includes('PerDay'))
+    return {
+      dayLimit: int(day?.quotaValue),
+      dayLeft: day ? 0 : null,
+      retryAfter: int(details.find((d) => d.retryDelay)?.retryDelay),
+    }
+  } catch {
+    return quota // không đọc được thì thôi, vẫn báo lỗi 429 như thường
+  }
+}
+
 export function buildProviders(env: (name: string) => string | undefined): Provider[] {
   const all: Provider[] = [
     {
@@ -57,12 +94,13 @@ export class ProviderError extends Error {
 /**
  * Trả về finish_reason; null nghĩa là kết nối đứt trước khi AI nói xong.
  * Ném ProviderError khi bị từ chối hoặc quá thời gian chờ.
+ * onQuota được gọi ngay khi có phản hồi, kể cả khi bị từ chối.
  */
 export async function streamChat(
   p: Provider,
   messages: ChatTurn[],
   onText: (text: string) => void,
-  opts: { fetch: typeof fetch; signal: AbortSignal; timeouts: Timeouts },
+  opts: { fetch: typeof fetch; signal: AbortSignal; timeouts: Timeouts; onQuota?: (quota: Quota) => void },
 ): Promise<{ finish: string | null; tokens: number | null }> {
   const ctrl = new AbortController()
   const abort = () => ctrl.abort()
@@ -82,6 +120,7 @@ export async function streamChat(
       body: JSON.stringify({ model: p.model, messages, stream: true, ...p.extra }),
       signal: ctrl.signal,
     })
+    opts.onQuota?.(await readQuota(res))
     if (!res.ok || !res.body) {
       await res.body?.cancel().catch(() => {})
       throw new ProviderError(`http_${res.status}`)
@@ -103,7 +142,9 @@ export async function streamChat(
         onText(choice.delta.content)
       }
       if (choice?.finish_reason) finish = choice.finish_reason
-      tokens = event.usage?.total_tokens ?? event.x_groq?.usage?.total_tokens ?? tokens
+      const usage = event.usage ?? event.x_groq?.usage
+      // Phần prompt Groq lấy lại từ bộ nhớ đệm không tính vào hạn mức
+      if (usage?.total_tokens) tokens = usage.total_tokens - (usage.prompt_tokens_details?.cached_tokens ?? 0)
     }
 
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()

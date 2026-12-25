@@ -1,4 +1,4 @@
--- Chatbot "Trợ lý": cuộc trò chuyện, tin nhắn và tài khoản được phép dùng.
+-- Chatbot "Trợ lý": cuộc trò chuyện, tin nhắn, tài khoản được phép dùng và nhật ký lượt gọi AI.
 -- Chạy trong Supabase → SQL Editor. An toàn khi chạy lại nhiều lần, không đụng tới bảng khác.
 -- Chạy xong thì thêm tài khoản được phép dùng theo câu lệnh ở cuối file.
 --
@@ -42,21 +42,39 @@ create table if not exists public.chat_messages (
   foreign key (thread_id, user_id) references public.chat_threads (id, user_id) on delete cascade
 );
 
+-- ---------- AI_USAGE (mỗi lần gọi AI một dòng, để trang Thống kê tính lượt còn lại) ----------
+-- Chỉ để xem, không dùng để giới hạn. Không chứa nội dung chat. Không ghi theo tài khoản vì
+-- hạn mức của Groq và Gemini tính chung cho cả dự án.
+create table if not exists public.ai_usage (
+  id         bigint generated always as identity primary key,
+  provider   text not null,             -- groq | gemini
+  model      text not null,
+  error      text,                      -- null = gọi thành công
+  tokens     integer,                   -- token tính vào hạn mức; null = AI không báo
+  day_limit  integer,                   -- lượt/ngày do AI báo (Gemini chỉ báo khi đã hết)
+  day_left   integer,                   -- lượt còn lại ngay sau lần gọi này
+  retry_at   timestamptz,               -- bị từ chối vì hết hạn mức: lúc gọi lại được
+  created_at timestamptz not null default clock_timestamp()
+);
+
 create index if not exists idx_chat_threads_user on public.chat_threads (user_id, updated_at desc);
 create index if not exists idx_chat_messages_thread on public.chat_messages (thread_id, created_at);
+create index if not exists idx_ai_usage_time on public.ai_usage (created_at desc);
 
 -- ---------- QUYỀN ----------
 alter table public.chat_access   enable row level security;
 alter table public.chat_threads  enable row level security;
 alter table public.chat_messages enable row level security;
+alter table public.ai_usage      enable row level security;
 
-revoke all on public.chat_access, public.chat_threads, public.chat_messages
+revoke all on public.chat_access, public.chat_threads, public.chat_messages, public.ai_usage
   from public, anon, authenticated;
 grant select on public.chat_access to authenticated;
 grant select, delete on public.chat_threads to authenticated;
 grant update (title) on public.chat_threads to authenticated;   -- chỉ đổi được tên
 grant select, delete on public.chat_messages to authenticated;
-grant all on public.chat_access, public.chat_threads, public.chat_messages
+grant select on public.ai_usage to authenticated;
+grant all on public.chat_access, public.chat_threads, public.chat_messages, public.ai_usage
   to service_role;
 
 drop policy if exists chat_access_owner_select on public.chat_access;
@@ -65,20 +83,24 @@ drop policy if exists chat_threads_owner_update on public.chat_threads;
 drop policy if exists chat_threads_owner_delete on public.chat_threads;
 drop policy if exists chat_messages_owner_select on public.chat_messages;
 drop policy if exists chat_messages_owner_delete on public.chat_messages;
+drop policy if exists ai_usage_member_select on public.ai_usage;
 create policy chat_access_owner_select on public.chat_access for select using (auth.uid() = user_id);
 create policy chat_threads_owner_select on public.chat_threads for select using (auth.uid() = user_id);
 create policy chat_threads_owner_update on public.chat_threads for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy chat_threads_owner_delete on public.chat_threads for delete using (auth.uid() = user_id);
 create policy chat_messages_owner_select on public.chat_messages for select using (auth.uid() = user_id);
 create policy chat_messages_owner_delete on public.chat_messages for delete using (auth.uid() = user_id);
+-- Tài khoản được dùng trợ lý thì xem được lượt AI còn lại
+create policy ai_usage_member_select on public.ai_usage for select
+  using (exists (select 1 from public.chat_access a where a.user_id = auth.uid()));
 
 -- Nạp lại schema cache của PostgREST để client thấy bảng mới ngay
 notify pgrst, 'reload schema';
 
--- Kiểm tra: phải thấy 3 dòng, cột rls đều là true
+-- Kiểm tra: phải thấy 4 dòng, cột rls đều là true
 select relname as bang, relrowsecurity as rls from pg_class
 where relnamespace = 'public'::regnamespace
-  and relname in ('chat_access', 'chat_threads', 'chat_messages')
+  and relname in ('chat_access', 'chat_threads', 'chat_messages', 'ai_usage')
 order by relname;
 
 -- ---------- THÊM TÀI KHOẢN ĐƯỢC PHÉP DÙNG ----------
