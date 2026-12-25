@@ -1,72 +1,160 @@
-import { useRef, type FormEvent } from 'react'
+import { Fragment, useId, useRef, type FormEvent, type ReactNode } from 'react'
 import type { PracticeResult, PracticeReview, PracticeTask } from '../../services/cloud/chatCloud'
 
 const tone = (r: PracticeResult) => (r.passed ? 'is-ok' : r.score >= 5 ? 'is-warn' : 'is-bad')
 const verdict = (r: PracticeResult) => (r.passed ? 'Đạt' : r.score >= 5 ? 'Gần đạt' : 'Chưa đạt')
 
+interface Piece {
+  text: string
+  changed: boolean
+}
+
+/** So từng từ hai cụm: từ nào chỉ có ở một bên thì đánh dấu, để tô đúng chỗ đã sửa */
+function diffWords(from: string, to: string): { from: Piece[]; to: Piece[] } {
+  const a = from.split(/\s+/).filter(Boolean)
+  const b = to.split(/\s+/).filter(Boolean)
+  // same[i][j] = số từ chung nhiều nhất của a[i..] và b[j..]
+  const same = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      same[i][j] = a[i] === b[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1])
+  const out = { from: [] as Piece[], to: [] as Piece[] }
+  const push = (side: Piece[], word: string, changed: boolean) => {
+    const last = side.at(-1)
+    if (last?.changed === changed) last.text += ` ${word}` // từ liền nhau thì tô liền một dải
+    else side.push({ text: word, changed })
+  }
+  let i = 0
+  let j = 0
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      push(out.from, a[i++], false)
+      push(out.to, b[j++], false)
+    } else if (j >= b.length || (i < a.length && same[i + 1][j] >= same[i][j + 1])) push(out.from, a[i++], true)
+    else push(out.to, b[j++], true)
+  }
+  return out
+}
+
+// Đổi cả cụm thì tô đậm luôn khung ngoài, khỏi lồng hai khung
+const allChanged = (list: Piece[]) => (list.length === 1 && list[0].changed ? 'is-all' : undefined)
+const pieces = (list: Piece[]) =>
+  list.map((p, i) => (
+    <Fragment key={i}>
+      {i > 0 && ' '}
+      {p.changed && list.length > 1 ? <b>{p.text}</b> : p.text}
+    </Fragment>
+  ))
+
+/** Một lỗi: cụm sai → cụm đúng, lời giải thích ở dòng dưới */
+function FixItem({ from, to, why }: { from: string; to: string; why: string }) {
+  const diff = diffWords(from, to)
+  return (
+    <li>
+      <div>
+        {from ? (
+          <del lang="en" className={allChanged(diff.from)}>
+            {pieces(diff.from)}
+          </del>
+        ) : (
+          <i>Viết thiếu</i>
+        )}
+        <span aria-hidden="true"> → </span>
+        <span className="chat-sr">sửa thành</span>
+        {to ? (
+          <ins lang="en" className={allChanged(diff.to)}>
+            {pieces(diff.to)}
+          </ins>
+        ) : (
+          <i>Bỏ đi</i>
+        )}
+      </div>
+      <p>{why}</p>
+    </li>
+  )
+}
+
+/** Cụm đáng chú ý trong câu (điểm tốt, chỗ được nâng cấp) kèm lý do */
+function NoteList({ notes, className }: { notes: { text: string; why: string }[]; className: string }) {
+  return (
+    <ul className={`chat-marks ${className}`}>
+      {notes.map((n, i) => (
+        <li key={i}>
+          <div>
+            <mark lang="en">{n.text}</mark>
+          </div>
+          <p>{n.why}</p>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /** Bài chấm: điểm từng câu, phân tích, câu nâng cấp, rồi cấu trúc cần học */
-export function PracticeReviewCard({ review }: { review: PracticeReview }) {
+function PracticeReviewCard({
+  review,
+  next,
+  redoBox,
+}: {
+  review: PracticeReview
+  next: string
+  redoBox: (no: number) => ReactNode // ô viết lại câu chưa đạt, để vừa viết vừa nhìn được chỗ sai
+}) {
   return (
     <div className="chat-review">
       <h2>1. Chấm điểm</h2>
       {review.results.map((r) => (
         <section key={r.no}>
-          <h3>
-            Câu {r.no} – {r.redo ? 'Viết lại câu cũ' : 'Câu mới'}
-          </h3>
           <div className={`chat-score ${tone(r)}`}>
             <strong>{r.score.toLocaleString('vi-VN')}/10</strong>
-            <span className="chat-chip">{verdict(r)}</span>
+            <div>
+              <h3>
+                Câu {r.no} – {r.redo ? 'Viết lại câu cũ' : 'Câu mới'} <span className="chat-chip">{verdict(r)}</span>
+              </h3>
+              {r.comment && <p>{r.comment}</p>}
+            </div>
           </div>
-          {r.comment && <p>{r.comment}</p>}
-          <h4>Câu của bạn</h4>
-          <blockquote lang="en">{r.answer}</blockquote>
-          {r.fixes.length > 0 && (
-            <>
-              <h4>Điểm cần sửa</h4>
-              <ul>
-                {r.fixes.map((f, i) => (
-                  <li key={i}>
-                    <code lang="en">
-                      {f.from || '(thiếu)'} → {f.to || '(bỏ)'}
-                    </code>{' '}
-                    {f.why}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {r.good.length > 0 && (
-            <>
-              <h4>Điểm tốt</h4>
-              <ul>
-                {r.good.map((g, i) => (
-                  <li key={i}>
-                    <code lang="en">{g.text}</code> {g.why}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {r.corrected && (
-            <>
-              <h4>Câu hoàn chỉnh</h4>
-              <blockquote lang="en">{r.corrected}</blockquote>
-            </>
-          )}
-          <h4>Nâng cấp câu này</h4>
-          <blockquote lang="en" className="is-better">
-            {r.better}
-          </blockquote>
-          {r.betterNotes.length > 0 && (
-            <ul>
-              {r.betterNotes.map((n, i) => (
-                <li key={i}>
-                  <code lang="en">{n.text}</code> {n.why}
-                </li>
-              ))}
-            </ul>
-          )}
+          {/* Đủ rộng: các bản của câu xếp chồng bên trái để so với nhau, nhận xét bên phải */}
+          <div className="chat-grade">
+            <div>
+              <h4>Câu của bạn</h4>
+              <blockquote lang="en">{r.answer}</blockquote>
+            </div>
+            {r.fixes.length + r.good.length > 0 && (
+              <div className="chat-grade-notes">
+                {r.fixes.length > 0 && (
+                  <>
+                    <h4>Điểm cần sửa</h4>
+                    <ul className="chat-marks">
+                      {r.fixes.map((f, i) => (
+                        <FixItem key={i} {...f} />
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {r.good.length > 0 && (
+                  <>
+                    <h4>Điểm tốt</h4>
+                    <NoteList notes={r.good} className="is-good" />
+                  </>
+                )}
+              </div>
+            )}
+            {r.corrected && (
+              <div>
+                <h4>Câu hoàn chỉnh</h4>
+                <blockquote lang="en">{r.corrected}</blockquote>
+              </div>
+            )}
+            <div>
+              <h4>Nâng cấp câu này</h4>
+              <blockquote lang="en" className="is-better">
+                {r.better}
+              </blockquote>
+              {r.betterNotes.length > 0 && <NoteList notes={r.betterNotes} className="is-upgrade" />}
+            </div>
+          </div>
+          {redoBox(r.no)}
         </section>
       ))}
 
@@ -88,22 +176,30 @@ export function PracticeReviewCard({ review }: { review: PracticeReview }) {
           </ol>
         </>
       )}
-      <h2>{review.structures.length > 0 ? 3 : 2}. Bài tập tiếp theo</h2>
-      <p>{nextLine(review.tasks)}</p>
+      <div className="chat-next">
+        <h2>{review.structures.length > 0 ? 3 : 2}. Bài tập tiếp theo</h2>
+        <p>{next}</p>
+      </div>
     </div>
   )
 }
 
-function nextLine(tasks: PracticeTask[]): string {
+function nextLine(tasks: PracticeTask[], open: boolean): string {
   const redo = tasks.filter((t) => t.redo).map((t) => t.no)
   const fresh = tasks.find((t) => !t.redo)
+  const where = open ? ' (ở phần chấm bên trên)' : ''
   if (!redo.length) return `Bạn đã đạt. Làm tiếp câu ${fresh?.no ?? ''}.`
-  if (!fresh) return `Câu ${redo.join(' và câu ')} chưa đạt. Viết lại hai câu này trước, rồi mới sang câu mới.`
-  return `Câu ${redo[0]} chưa đạt: viết lại câu ${redo[0]} và làm thêm câu ${fresh.no}.`
+  if (!fresh) return `Câu ${redo.join(' và câu ')} chưa đạt. Viết lại hai câu này trước${where}, rồi mới sang câu mới.`
+  return `Câu ${redo[0]} chưa đạt: viết lại câu ${redo[0]}${where} và làm thêm câu ${fresh.no}.`
 }
 
-/** Phiếu làm bài. Bài cũ (đã nộp hoặc đã có đề khác) chỉ hiện đề, không có ô nhập. */
+/**
+ * Một lượt luyện viết: bài chấm (nếu có) và các câu cần làm. Ô viết lại nằm ngay dưới phần chấm
+ * của câu đó, câu mới nằm cuối, nút nộp đi theo ô cuối cùng. Bài cũ (đã nộp hoặc đã có đề khác)
+ * không còn ô nhập, chỉ giữ đề của câu mới.
+ */
 export function PracticeForm({
+  review,
   tasks,
   open,
   busy,
@@ -112,6 +208,7 @@ export function PracticeForm({
   onSubmit,
   onSetup,
 }: {
+  review?: PracticeReview
   tasks: PracticeTask[]
   open: boolean
   busy: boolean
@@ -121,61 +218,88 @@ export function PracticeForm({
   onSetup: () => void
 }) {
   const formRef = useRef<HTMLFormElement>(null)
-  const missing = tasks.filter((_, i) => !answers[i]?.trim()).map((t) => t.no)
+  const formId = useId()
+  const missing = tasks.filter((_, i) => !answers[i]?.trim())
   const ready = missing.length === 0 && !busy
   const submit = (e?: FormEvent) => {
     e?.preventDefault()
     if (ready) onSubmit()
   }
-  return (
-    <form className="chat-task" ref={formRef} onSubmit={submit} id={open ? 'chat-open-task' : undefined} aria-label="Bài tập">
-      {tasks.map((t, i) => (
-        <section key={t.no}>
-          <div className="chat-task-head">
-            <h3>
-              Câu {t.no} – {t.redo ? 'Viết lại' : 'Câu mới'}
-            </h3>
-            <span className={t.redo ? 'chat-chip is-redo' : 'chat-chip'}>{t.redo ? 'Làm lại' : t.level || 'Mới'}</span>
-          </div>
-          <p>{t.vi}</p>
-          <small>
-            Chủ đề: {t.topic} · Pattern: <b lang="en">{t.pattern}</b> ({t.meaning})
-          </small>
-          {open && (
-            <label>
-              <span>{t.redo ? `Viết lại câu ${t.no}` : `Dịch câu ${t.no} sang tiếng Anh`}</span>
-              <textarea
-                rows={2}
-                lang="en"
-                spellCheck={false}
-                maxLength={800}
-                value={answers[i] ?? ''}
-                onChange={(e) => onAnswer(i, e.target.value)}
-                onKeyDown={(e) => {
-                  // Enter: sang ô còn trống, đủ hết thì nộp. Bộ gõ đang ghép chữ thì để yên.
-                  if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
-                  e.preventDefault()
-                  const boxes = [...(formRef.current?.querySelectorAll('textarea') ?? [])]
-                  const empty = boxes.find((b) => !b.value.trim())
-                  if (empty) empty.focus()
-                  else submit()
-                }}
-              />
-            </label>
-          )}
-        </section>
-      ))}
-      {open && (
-        <div className="chat-task-foot">
-          <button type="submit" className="btn primary" disabled={!ready}>
-            {tasks.length > 1 ? 'Nộp cả hai câu' : 'Nộp bài'}
-          </button>
-          <button type="button" className="btn" onClick={onSetup} disabled={busy}>
-            Đổi chủ đề
-          </button>
-          <span role="status">{missing.length ? `Còn câu ${missing.join(' và câu ')} chưa viết` : ''}</span>
+  /** Các ô có thể nằm xa nhau: đưa con trỏ tới ô đầu tiên còn trống. false = đã viết đủ */
+  const toEmptyBox = () => {
+    const empty = [...(formRef.current?.querySelectorAll('textarea') ?? [])].find((b) => !b.value.trim())
+    empty?.focus()
+    return Boolean(empty)
+  }
+
+  const box = (t: PracticeTask) => {
+    const i = tasks.indexOf(t)
+    const current = open && t === (missing[0] ?? tasks.at(-1)) // nơi "Về bài đang làm" dẫn tới
+    const inputId = `${formId}-${t.no}`
+    const name = t.redo ? `Viết lại câu ${t.no}` : open ? `Dịch câu ${t.no} sang tiếng Anh` : `Câu ${t.no} – Câu mới`
+    return (
+      <div className="chat-task" key={t.no} id={current ? 'chat-open-task' : undefined}>
+        <div className="chat-task-head">
+          <h3>{open ? <label htmlFor={inputId}>{name}</label> : name}</h3>
+          {!t.redo && <span className="chat-chip">{t.level || 'Mới'}</span>}
         </div>
+        <div className={open ? 'chat-task-card is-open' : 'chat-task-card'}>
+          <div>
+            <p>{t.vi}</p>
+            <small>
+              Chủ đề: {t.topic} · Pattern: <b lang="en">{t.pattern}</b> ({t.meaning})
+            </small>
+          </div>
+          {open && (
+            <textarea
+              id={inputId}
+              rows={2}
+              lang="en"
+              spellCheck={false}
+              maxLength={800}
+              value={answers[i] ?? ''}
+              onChange={(e) => onAnswer(i, e.target.value)}
+              onKeyDown={(e) => {
+                // Enter: sang ô còn trống, đủ hết thì nộp. Bộ gõ đang ghép chữ thì để yên.
+                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
+                e.preventDefault()
+                if (!toEmptyBox()) submit()
+              }}
+            />
+          )}
+        </div>
+        {open && i === tasks.length - 1 && (
+          <div className="chat-task-foot">
+            <button type="submit" className="btn primary" disabled={!ready}>
+              {tasks.length > 1 ? 'Nộp cả hai câu' : 'Nộp bài'}
+            </button>
+            <button type="button" className="btn" onClick={onSetup} disabled={busy}>
+              Đổi chủ đề
+            </button>
+            <span role="status">
+              {missing.length > 0 && (
+                <button type="button" onClick={toEmptyBox} title="Tới ô chưa viết">
+                  Còn câu {missing.map((m) => m.no).join(' và câu ')} chưa viết
+                </button>
+              )}
+            </span>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const graded = (t: PracticeTask) => Boolean(review?.results.some((r) => r.no === t.no))
+  return (
+    <form ref={formRef} onSubmit={submit} aria-label={open ? 'Bài tập' : undefined}>
+      {review && (
+        <PracticeReviewCard
+          review={review}
+          next={nextLine(tasks, open)}
+          redoBox={(no) => open && tasks.filter((t) => t.no === no).map(box)}
+        />
       )}
+      {tasks.filter((t) => !graded(t)).map(box)}
     </form>
   )
 }

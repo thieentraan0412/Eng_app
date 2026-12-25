@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Icon from '../Icon'
-import { PracticeForm, PracticeReviewCard } from './PracticeCards'
+import { PracticeForm } from './PracticeCards'
 import RichText from './RichText'
 import { answerKey, openTaskId, tasksOf } from '../../services/chatPractice'
 import VocabCards, { type SaveWord } from './VocabCards'
@@ -78,17 +78,16 @@ export default function MessageList({
     const el = scroller.current
     if (el && pinned.current) el.scrollTop = el.scrollHeight
   }, [messages, streaming, failed])
-  // Bài vừa chấm xong thì dài hơn màn hình: đọc từ điểm số, không nhảy xuống phiếu ở cuối
-  const wasGrading = useRef(false)
+  // Bài chấm dài hơn màn hình và ô viết lại nằm ngay trong đó: vừa chấm xong hay mở lại
+  // đều đọc từ điểm số, không nhảy xuống cuối
+  const reviewId = last?.data.practice?.kind === 'review' ? last.id : null
   useLayoutEffect(() => {
-    const done = wasGrading.current && !grading && last?.data.practice?.kind === 'review'
-    wasGrading.current = grading
     const el = scroller.current
-    const card = done && last ? document.getElementById(`msg-${last.id}`) : null
+    const card = reviewId ? document.getElementById(`msg-${reviewId}`) : null
     if (!el || !card || !pinned.current) return
     pinned.current = false
     el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 16
-  }, [grading, last])
+  }, [reviewId])
   // Bàn phím ảo bật lên làm khung thấp đi: giữ tin cuối trong tầm nhìn
   useEffect(() => {
     const el = scroller.current
@@ -124,13 +123,9 @@ export default function MessageList({
             ) : (
               <div className="chat-msg" key={m.id} id={`msg-${m.id}`}>
                 <span className="chat-sr">Trợ lý: </span>
-                {m.data.practice?.kind === 'review' ? (
-                  <PracticeReviewCard review={m.data.practice} />
-                ) : tasksOf(m).length === 0 ? (
-                  <RichText text={m.content} />
-                ) : null}
-                {tasksOf(m).length > 0 && (
+                {m.data.practice?.kind === 'review' || tasksOf(m).length > 0 ? (
                   <PracticeForm
+                    review={m.data.practice?.kind === 'review' ? m.data.practice : undefined}
                     tasks={tasksOf(m)}
                     open={m.id === openId}
                     busy={streaming !== null || busyElsewhere}
@@ -139,6 +134,8 @@ export default function MessageList({
                     onSubmit={() => onSubmit(m.id, tasksOf(m))}
                     onSetup={onSetup}
                   />
+                ) : (
+                  <RichText text={m.content} />
                 )}
                 {m.data.cut && <p className="chat-flag">Câu trả lời dừng ở đây vì quá dài. Nhắn “tiếp tục” để xem thêm.</p>}
                 {m.data.vocab && m.data.vocab.length > 0 && (

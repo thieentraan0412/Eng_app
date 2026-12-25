@@ -13,10 +13,11 @@
 }
 .chat-page {
   --chat-head: 54px;
+  --chat-col: 1180px; /* bề ngang chung của câu trả lời, phiếu làm bài và ô nhập */
   position: relative;
   flex: 1;
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 264px;
   min-width: 0;
   min-height: 0;
 }
@@ -71,7 +72,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--border);
+  border-left: 1px solid var(--border);
   background: var(--bg-accent);
 }
 .chat-side-head {
@@ -259,12 +260,13 @@ li:focus-within > .chat-thread-tools {
 .chat-column {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
   width: 100%;
-  max-width: 760px;
+  max-width: calc(var(--chat-col) + 40px);
   min-height: 100%;
   margin: 0 auto;
-  padding: 24px 20px 28px;
+  padding: 20px 20px 24px;
+  container: chat / inline-size; /* câu trả lời chia cột theo bề ngang thật của khung chat */
 }
 .chat-msg {
   position: relative;
@@ -273,7 +275,7 @@ li:focus-within > .chat-thread-tools {
 }
 .chat-msg.is-user {
   align-self: flex-end;
-  max-width: min(82%, 560px);
+  max-width: min(82%, 720px);
 }
 .chat-bubble {
   padding: 9px 14px;
@@ -283,6 +285,9 @@ li:focus-within > .chat-thread-tools {
 }
 
 /* Câu trả lời: chữ thẳng trên nền, dễ đọc hơn bong bóng khi có danh sách dài */
+.chat-rich {
+  max-width: 820px; /* dòng dài hơn nữa thì mắt khó bắt đầu dòng kế */
+}
 .chat-rich > * {
   margin: 0 0 10px;
 }
@@ -418,12 +423,11 @@ li:focus-within > .chat-thread-tools {
 .chat-tobottom {
   position: absolute;
   bottom: 12px;
-  left: 50%;
+  right: 20px; /* nằm ở lề phải, khỏi che chữ đang đọc */
   width: 36px;
   height: 36px;
   display: grid;
   place-items: center;
-  margin-left: -18px;
   padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: 50%;
@@ -605,7 +609,6 @@ li:focus-within > .chat-thread-tools {
   font-weight: 600;
   color: var(--text);
 }
-.chat-chip.is-redo,
 .is-warn .chat-chip {
   background: color-mix(in srgb, var(--warn) 20%, var(--surface));
 }
@@ -618,7 +621,7 @@ li:focus-within > .chat-thread-tools {
 
 /* Bài chấm */
 .chat-review h2 {
-  margin: 28px 0 10px;
+  margin: 24px 0 8px;
   font-size: 17px;
   font-weight: 650;
   letter-spacing: -0.01em;
@@ -627,8 +630,8 @@ li:focus-within > .chat-thread-tools {
   margin-top: 0;
 }
 .chat-review section + section {
-  margin-top: 20px;
-  padding-top: 20px;
+  margin-top: 18px;
+  padding-top: 18px;
   border-top: 1px solid var(--border);
 }
 .chat-review h3 {
@@ -637,10 +640,13 @@ li:focus-within > .chat-thread-tools {
   font-weight: 600;
 }
 .chat-review h4 {
-  margin: 12px 0 4px;
+  margin: 0 0 4px;
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text-soft);
+}
+.chat-review ul + h4 {
+  margin-top: 14px;
 }
 .chat-review p {
   margin: 0;
@@ -652,11 +658,76 @@ li:focus-within > .chat-thread-tools {
 .chat-review ul > li {
   margin-top: 5px;
 }
-.chat-review code {
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--surface-hover);
-  font-size: 0.92em;
+.chat-grade {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px 32px;
+}
+/* Cụm tiếng Anh được nhắc tới: đỏ = sai, xanh = đúng, tím = nâng cấp. Từ thật sự
+   thay đổi tô đậm hơn phần còn lại; bên sai thêm gạch ngang để không chỉ dựa vào màu. */
+.chat-review .chat-marks {
+  padding: 0;
+  list-style: none;
+}
+/* Lời giải thích nằm cùng dòng với cụm từ nếu còn chỗ, không thì xuống dòng dưới */
+.chat-review .chat-marks > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 10px;
+  margin-top: 7px;
+}
+.chat-review .chat-marks > li:first-child {
+  margin-top: 0;
+}
+.chat-review blockquote + .chat-marks {
+  margin-top: 8px;
+}
+.chat-marks li > div {
+  min-width: 0;
+}
+.chat-marks p {
+  flex: 1 1 15em;
+  color: var(--text-soft);
+}
+.chat-marks del,
+.chat-marks ins,
+.chat-marks mark {
+  --tone: var(--success);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tone) 13%, var(--surface));
+  color: color-mix(in srgb, var(--tone) 30%, var(--text));
+  font-weight: 500;
+  line-height: 1.75;
+  text-decoration: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone; /* cụm dài xuống dòng vẫn đủ nền và bo góc */
+}
+.chat-marks del {
+  --tone: var(--danger);
+}
+.chat-marks.is-upgrade mark {
+  --tone: var(--primary);
+}
+.chat-marks b {
+  padding: 1px 4px;
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.chat-marks b,
+.chat-marks .is-all {
+  background: color-mix(in srgb, var(--tone) 32%, var(--surface));
+  color: var(--text);
+  font-weight: 650;
+}
+.chat-marks del b,
+.chat-marks del.is-all {
+  text-decoration: line-through 1.5px color-mix(in srgb, var(--danger) 80%, var(--text));
+}
+.chat-marks i {
+  color: var(--text-soft);
 }
 .chat-review blockquote {
   margin: 0;
@@ -672,15 +743,21 @@ li:focus-within > .chat-thread-tools {
 .chat-score {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 4px 0;
+  gap: 16px;
+  margin-bottom: 14px;
 }
-.chat-score strong {
-  font-size: 24px;
+.chat-score > strong {
+  flex: 0 0 auto;
+  font-size: 26px;
   font-weight: 650;
   line-height: 1.35;
   letter-spacing: -0.02em;
+}
+.chat-score > div {
+  min-width: 0;
+}
+.chat-score .chat-chip {
+  margin-left: 6px;
 }
 /* Pha với màu chữ để đủ tương phản trên cả nền sáng và tối */
 .is-ok > strong {
@@ -693,37 +770,49 @@ li:focus-within > .chat-thread-tools {
   color: color-mix(in srgb, var(--danger) 75%, var(--text));
 }
 .chat-structures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 14px 40px;
   margin: 0;
   padding: 0 0 0 20px;
-}
-.chat-structures > li + li {
-  margin-top: 14px;
 }
 .chat-structures > li::marker {
   font-weight: 600;
 }
 
-/* Phiếu làm bài */
-.chat-task {
-  padding: 0 16px;
+.chat-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  margin: 22px 0 10px;
+}
+.chat-next h2 {
+  margin: 0;
+}
+
+/* Phiếu làm bài: tên bài và nút nộp ở ngoài, trong thẻ chỉ có đề và ô viết cao bằng nhau.
+   Câu viết lại nằm ngay dưới phần chấm của nó */
+.chat-grade + .chat-task,
+.chat-review + .chat-task,
+.chat-task + .chat-task {
+  margin-top: 16px;
+}
+.chat-task-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center; /* đề ngắn hơn ô viết thì nằm giữa, trên dưới đều nhau */
+  gap: 12px 32px;
+  padding: 16px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-md);
   background: var(--surface);
 }
-.chat-review + .chat-task {
-  margin-top: 12px;
-}
-.chat-task section {
-  padding: 14px 0;
-}
-.chat-task section + section {
-  border-top: 1px solid var(--border);
-}
 .chat-task-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 .chat-task h3 {
   margin: 0;
@@ -731,7 +820,7 @@ li:focus-within > .chat-thread-tools {
   font-weight: 600;
 }
 .chat-task p {
-  margin: 4px 0;
+  margin: 0 0 4px;
   font-size: 16px;
   line-height: 1.55;
 }
@@ -741,17 +830,8 @@ li:focus-within > .chat-thread-tools {
   line-height: 1.5;
   color: var(--text-soft);
 }
-.chat-task label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 12px;
-}
-.chat-task label > span {
-  font-size: 13.5px;
-  font-weight: 600;
-}
 .chat-task textarea {
+  align-self: stretch; /* cao bằng phần đề bên cạnh, vẫn kéo góc cho cao thêm được */
   width: 100%;
   min-height: 64px;
   padding: 9px 12px;
@@ -769,15 +849,28 @@ li:focus-within > .chat-thread-tools {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 0 0 14px;
+  margin-top: 12px;
 }
 .chat-task-foot span {
   font-size: 13px;
   color: var(--text-soft);
 }
+.chat-task-foot span button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.chat-task-foot span button:hover {
+  color: var(--text);
+}
 .chat-practice {
   width: calc(100% - 40px);
-  max-width: 720px;
+  max-width: var(--chat-col);
   margin: 0 auto 8px;
   padding: 10px 14px 12px;
   border: 1px solid var(--border);
@@ -847,7 +940,9 @@ li:focus-within > .chat-thread-tools {
 
 /* ---------- Màn hình trống / đang tải ---------- */
 .chat-empty {
-  margin: auto 0;
+  width: 100%;
+  max-width: 760px;
+  margin: auto;
   padding: 12px 0 32px;
 }
 .chat-empty h2 {
@@ -918,7 +1013,7 @@ li:focus-within > .chat-thread-tools {
 /* ---------- Ô nhập ---------- */
 .chat-composer {
   width: 100%;
-  max-width: 760px;
+  max-width: calc(var(--chat-col) + 40px);
   margin: 0 auto;
   padding: 0 20px 10px;
 }
@@ -991,12 +1086,59 @@ li:focus-within > .chat-thread-tools {
   color: var(--danger);
 }
 
+/* ---------- Khung chat đủ rộng: chia hai cột cho đỡ phải cuộn ---------- */
+@container chat (min-width: 620px) {
+  .chat-grade,
+  .chat-task-card.is-open {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); /* ô viết thẳng mép với cột nhận xét phía trên */
+  }
+  .chat-grade {
+    grid-template-rows: auto auto 1fr; /* cột phải dài hơn thì phần dư dồn xuống đáy cột trái */
+  }
+  .chat-grade > * {
+    grid-column: 1;
+  }
+  .chat-grade > .chat-grade-notes {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+  }
+  .chat-vocab h3 {
+    padding-bottom: 7px;
+  }
+  .chat-vocab ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .chat-vocab li {
+    border-top: 1px solid var(--border);
+  }
+  .chat-vocab li:nth-child(even) {
+    border-left: 1px solid var(--border);
+  }
+  .chat-vocab li:last-child:nth-child(odd) {
+    grid-column: 1 / -1; /* số từ lẻ: từ cuối chiếm cả hàng, khỏi hở nửa ô trống */
+  }
+}
+/* Chừa chỗ thanh cuộn ở cả hai bên để câu trả lời thẳng mép với ô nhập */
+@media (min-width: 1021px) {
+  .chat-scroll {
+    scrollbar-gutter: stable both-edges;
+  }
+  .chat-composer {
+    max-width: calc(var(--chat-col) + 64px);
+    padding: 0 32px 10px;
+  }
+  .chat-practice {
+    width: calc(100% - 64px);
+  }
+}
+
 /* Nút "Hiện thanh bên" nằm đè góc trái khi sidebar thu gọn: chừa chỗ cho nó */
 @media (min-width: 861px) {
   .app-root.nav-collapsed .content.content-chat {
     padding-left: 0;
   }
-  .nav-collapsed .chat-side-head {
+  .nav-collapsed .chat-head {
     padding-left: 52px;
   }
 }
@@ -1008,11 +1150,11 @@ li:focus-within > .chat-thread-tools {
   }
   .chat-side {
     position: absolute;
-    inset: 0 auto 0 0;
+    inset: 0 0 0 auto;
     z-index: 30;
     width: min(300px, 86%);
     visibility: hidden;
-    transform: translateX(-100%);
+    transform: translateX(100%);
     transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s 0.2s;
   }
   .is-list-open .chat-side {
@@ -1034,12 +1176,7 @@ li:focus-within > .chat-thread-tools {
     display: grid;
   }
   .chat-head {
-    padding: 0 10px;
-  }
-}
-@media (min-width: 861px) and (max-width: 1020px) {
-  .nav-collapsed .chat-head {
-    padding-left: 52px;
+    padding-right: 10px;
   }
 }
 @media (max-width: 600px) {
@@ -1080,14 +1217,12 @@ li:focus-within > .chat-thread-tools {
     width: 44px;
     height: 44px;
   }
-  .chat-tobottom {
-    margin-left: -22px;
-  }
   .chat-actions button,
   .chat-page .btn.small,
   .chat-new,
   .chat-practice-fields select,
   .chat-task-foot .btn,
+  .chat-task-foot span button,
   .chat-save button {
     min-height: 44px;
   }

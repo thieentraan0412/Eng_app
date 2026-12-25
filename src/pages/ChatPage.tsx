@@ -123,39 +123,8 @@ export default function ChatPage({ onSaveWord }: { onSaveWord: SaveWord }) {
   return (
     <div className={listOpen ? 'chat-page is-list-open' : 'chat-page'}>
       <div className="chat-scrim" onClick={() => setListOpen(false)} />
-      <aside className="chat-side" aria-label="Các cuộc trò chuyện">
-        <div className="chat-side-head">
-          <h2>Cuộc trò chuyện</h2>
-          <button ref={closeRef} type="button" className="chat-ibtn chat-side-close" onClick={() => setListOpen(false)} aria-label="Đóng danh sách">
-            <Icon name="x" />
-          </button>
-        </div>
-        <button type="button" className="btn chat-new" onClick={() => pick(null)}>
-          <Icon name="plus" /> Cuộc trò chuyện mới
-        </button>
-        <ThreadList
-          threads={s.threads}
-          error={s.threadsError ? loadError(s.threadsError, 'danh sách') : null}
-          activeId={s.activeId}
-          onSelect={pick}
-          onRetry={() => void chat.refreshThreads()}
-          onRename={(id, name) => void rename(id, name)}
-          onDelete={setDeleting}
-        />
-      </aside>
-
       <section className="chat-main" aria-label="Khung nhắn tin">
         <header className="chat-head">
-          <button
-            ref={toggleRef}
-            type="button"
-            className="chat-ibtn chat-list-toggle"
-            onClick={() => setListOpen(true)}
-            aria-label="Mở danh sách cuộc trò chuyện"
-            aria-expanded={listOpen}
-          >
-            <Icon name="clock" />
-          </button>
           <h1 title={title}>{title}</h1>
           {s.activeId !== null && !openId && !setupOpen && (
             <button type="button" className="btn small" onClick={() => setSetupOpen(true)}>
@@ -169,6 +138,16 @@ export default function ChatPage({ onSaveWord }: { onSaveWord: SaveWord }) {
             aria-label="Cuộc trò chuyện mới"
           >
             <Icon name="plus" />
+          </button>
+          <button
+            ref={toggleRef}
+            type="button"
+            className="chat-ibtn chat-list-toggle"
+            onClick={() => setListOpen(true)}
+            aria-label="Mở danh sách cuộc trò chuyện"
+            aria-expanded={listOpen}
+          >
+            <Icon name="clock" />
           </button>
         </header>
 
@@ -288,6 +267,27 @@ export default function ChatPage({ onSaveWord }: { onSaveWord: SaveWord }) {
           onStop={chat.stop}
         />
       </section>
+
+      <aside className="chat-side" aria-label="Các cuộc trò chuyện">
+        <div className="chat-side-head">
+          <h2>Cuộc trò chuyện</h2>
+          <button ref={closeRef} type="button" className="chat-ibtn chat-side-close" onClick={() => setListOpen(false)} aria-label="Đóng danh sách">
+            <Icon name="x" />
+          </button>
+        </div>
+        <button type="button" className="btn chat-new" onClick={() => pick(null)}>
+          <Icon name="plus" /> Cuộc trò chuyện mới
+        </button>
+        <ThreadList
+          threads={s.threads}
+          error={s.threadsError ? loadError(s.threadsError, 'danh sách') : null}
+          activeId={s.activeId}
+          onSelect={pick}
+          onRetry={() => void chat.refreshThreads()}
+          onRename={(id, name) => void rename(id, name)}
+          onDelete={setDeleting}
+        />
+      </aside>
 
       <ConfirmDialog
         open={deleting !== null}
