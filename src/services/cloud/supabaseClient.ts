@@ -1,5 +1,4 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { bumpRequest } from '../usageStats'
 import { isWeb } from '../../platform'
 
 // Khởi tạo client Supabase từ biến môi trường (.env).
@@ -7,16 +6,6 @@ import { isWeb } from '../../platform'
 const url = import.meta.env.VITE_SUPABASE_URL
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 export const isSupabaseConfigured = Boolean(url && anonKey)
-
-// Bọc fetch để ĐẾM mọi request client gửi đi (cho trang Thống kê)
-const countingFetch: typeof fetch = (input, init) => {
-  try {
-    bumpRequest()
-  } catch {
-    /* đếm lỗi không được làm hỏng request */
-  }
-  return fetch(input, init)
-}
 
 if (!url || !anonKey) {
   // Cảnh báo sớm khi chưa cấu hình .env (xem supabase/HUONG_DAN_SETUP.md)
@@ -39,6 +28,5 @@ export const supabase: SupabaseClient = createClient(
       // Web dùng redirect URL (xác nhận email / magic link); desktop thì không
       detectSessionInUrl: isWeb,
     },
-    global: { fetch: countingFetch },
   },
 )

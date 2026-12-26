@@ -72,13 +72,13 @@ const RELEASE_WAIT = 60 // ms: chờ app đích nhận xong key-up của phím t
 const ICON_SIZE = 32
 const ICON_MARGIN = 6 // cửa sổ biểu tượng = 32 + 2×6 = 44
 const ICON_HIDE_MS = 4000 // biểu tượng tự ẩn nếu không đụng tới
-const CARD_W = 400
+const CARD_W = 440
 const CARD_MARGIN = 12
-const CARD_MAX_H = 560
+const CARD_MAX_H = 640
 // Đầu thẻ + hàng từ loại + chân thẻ đã ~190px -> dưới 280 thì phần nghĩa gần như
 // không còn chỗ. Hai phía đều chật thì thà đè nhẹ lên vùng bôi còn hơn.
 const CARD_MIN_H = 280
-const CARD_EXPECTED_H = 420 // chiều cao dự kiến để chọn phía đặt thẻ một lần
+const CARD_EXPECTED_H = 500 // chiều cao dự kiến để chọn phía đặt thẻ một lần
 const CARD_GAP = 10 // khoảng cách thẻ - vùng bôi
 const SCREEN_PAD = 8
 const LINE_HALF = 12 // nửa chiều cao dòng chữ quanh điểm con trỏ

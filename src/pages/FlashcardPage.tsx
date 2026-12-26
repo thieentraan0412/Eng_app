@@ -1398,6 +1398,7 @@ function ReviewSession({
               {!frontVi && (
                 <div className="rev-meaning">{current.meaning || '(chưa có nghĩa)'}</div>
               )}
+              <ExtraBlock label="Đồng nghĩa" value={current.synonyms} />
               <ExtraBlock label="Collocation" value={current.collocation} />
               <ExtraBlock label="Pattern" value={current.pattern} pattern />
               {showExamples && current.example && (
@@ -1520,7 +1521,7 @@ function ExtraBlock({
   pattern,
 }: {
   label: string
-  value: string | null
+  value: string | null | undefined
   pattern?: boolean
 }) {
   if (!value || value === ',') return null

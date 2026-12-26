@@ -51,7 +51,6 @@ const STUDY_PAGES = new Set<PageKey>([
   'mindmap',
   'task1',
   'task2',
-  'documents',
   'chat',
   'vocabulary',
 ])
@@ -212,6 +211,7 @@ export default function AppLayout() {
       meaning: string
       phonetic?: string
       pos?: string
+      synonyms?: string
       example?: string
       inferPos?: boolean
     },
@@ -268,10 +268,12 @@ export default function AppLayout() {
       pos: pos || undefined,
       collocation: collocations.length ? collocations.join('\n') : undefined,
       pattern: patterns.length ? patterns.join('\n') : undefined,
+      synonyms: entry.synonyms,
       example: examples.length ? examples.join('\n') : undefined,
     })
     track.newWords(1) // đếm vào study_stats: +1 từ mới (lưu nhanh khi bôi dịch)
     rememberDeck(deck.id) // nhớ bộ gần nhất cho lần sau
+    window.dispatchEvent(new Event('cards-changed')) // số thẻ ở sidebar, bảng Học từ vựng đang mở
   }
 
   // Lưu từ do Trợ lý gợi ý: dùng đúng nội dung người dùng vừa duyệt, phiên âm lấy từ từ điển
@@ -281,7 +283,6 @@ export default function AppLayout() {
       { word: item.word, meaning: item.meaning, pos: item.pos.trim(), example: item.example, phonetic, inferPos: false },
       deckId,
     )
-    window.dispatchEvent(new Event('cards-changed')) // sidebar cập nhật số thẻ
   }
 
   // Đồng bộ trạng thái tính năng "Dịch nhanh toàn màn hình" theo cài đặt đã lưu,
@@ -377,7 +378,7 @@ export default function AppLayout() {
       case 'documents':
         return <DocumentsPage />
       case 'chat':
-        return <ChatPage onSaveWord={handleSaveChatWord} />
+        return <ChatPage onSaveWord={handleSaveChatWord} onNavigate={setPage} />
       case 'usage':
         return <UsagePage />
     }

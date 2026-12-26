@@ -54,7 +54,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { key: 'task2', label: 'Luyện Task 2', icon: 'target' },
       { key: 'sentence', label: 'Chép câu', icon: 'keyboard' },
       { key: 'mindmap', label: 'Tư duy', icon: 'mindmap' },
-      { key: 'documents', label: 'Tài liệu', icon: 'file' },
+      { key: 'documents', label: 'Tài liệu', icon: 'file', needsChatAccess: true },
       { key: 'chat', label: 'Trợ lý', icon: 'chat', needsChatAccess: true },
     ],
   },

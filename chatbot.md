@@ -295,13 +295,26 @@ App chọn pattern (105 mục trong `src/data/task2Patterns.ts`) và chủ đề
 2. **Cấu trúc cần học** rút ra từ bài.
 3. **Bài tập tiếp theo:** câu chưa đạt để viết lại, kèm một câu mới; viết đủ mới nộp được. Nếu cả hai câu cũ đều chưa đạt thì làm lại hai câu đó trước.
 
+**Chủ đề, nhóm pattern, mức độ** đều chọn được một hoặc nhiều, không tick gì là lấy tất cả. Chọn nhiều chủ đề thì các câu lần lượt xen kẽ giữa những chủ đề đó; pattern thì ưu tiên cái ít luyện nhất trong các nhóm và mức độ đã chọn.
+
+**Số câu mỗi lượt** chọn 1-5, 10, 15 hoặc 20 (mặc định 1). Các câu trong một lượt khác pattern và chủ đề nhau. Lượt sau giữ đúng số câu đó: câu chưa đạt chiếm chỗ trước, còn chỗ mới ra câu mới. Chọn 1 câu mà chưa đạt thì lượt sau có 2 câu như trước.
+
+- Chấm 1-2 câu: Groq trước. Từ 3 câu: Gemini trước, vì Groq (8.000 token/phút) có lúc bị cắt giữa chừng.
+- Trên 5 câu: chia mỗi lượt gọi AI chấm 5 câu, chạy song song rồi gộp lại, nên bài 20 câu tốn 4 lượt gọi. Phần nào lỗi thì chỉ gọi lại phần đó; một phần lỗi hẳn thì cả bài báo bận, không lưu bài chấm thiếu.
+- Gemini chấm bài theo khuôn JSON cố định (`reviewSchema`). Trước đó, chấm 5 câu thì cứ khoảng 4 lượt hỏng 1 và phải gọi lại; có khuôn thì 22/22 lượt chấm xong đều đúng (26/12/2026). Groq không cho ép khuôn khi chữ chạy dần.
+- Pattern ra lại lần nữa thì prompt đưa một "góc nhìn" khác chứ không đưa câu cũ: Gemini chép lại nguyên câu cũ dù đã cấm.
+
+**Gợi ý từ khó:** mỗi câu có nút "Gợi ý", bấm mới hiện 2-4 từ khó nhất kèm tiếng Anh, từ nào cần thì lưu vào bộ từ. AI soạn gợi ý cùng lúc với câu nên không tốn thêm lượt gọi. AI quên gợi ý thì câu vẫn dùng được, chỉ không có nút; câu ra từ bản cũ cũng vậy. Khi chấm bài, gợi ý nằm ở khóa JSON riêng (`next_goi_y`): để chung dòng với câu mới thì Gemini hay viết luôn câu đó bằng tiếng Anh.
+
 Bài lưu trong `chat_messages.data.practice`, không cần sửa database.
 
 - [x] Edge Function: ra câu, chấm bài, tự gọi lại khi AI quá tải hoặc trả sai khuôn (`supabase/functions/chat/practice.ts`)
-- [x] App: chọn chủ đề, nhóm pattern, mức độ; bài chấm; phiếu nộp 1-2 câu; hỏi thêm giữa chừng không mất bài
+- [x] App: chọn chủ đề, nhóm pattern, mức độ; bài chấm; phiếu nộp; hỏi thêm giữa chừng không mất bài
 - [x] Thử với dữ liệu giả lập và với Gemini thật (`scripts/chatbot-eval/practice.mjs`). Còn một điểm yếu: Gemini có lúc không trừ điểm từ sai nghĩa gần đúng ("outdoor" cho "ngoại khóa")
 - [ ] Chạy bộ thử với Groq khi có lượt mới (ngày 24/12/2026 đã hết 100 lượt/ngày)
-- [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard (bản có phiếu nộp bài)
+- [x] Chọn nhiều câu một lượt (26/12/2026)
+- [x] Gợi ý từ khó cho từng câu, lưu được vào bộ từ (26/12/2026)
+- [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard (bản có phiếu nộp bài, chọn nhiều câu và gợi ý từ khó)
 - [ ] **(Bạn)** Luyện thử vài câu bằng tài khoản thật
 
 ### Bước 4c. Hạn mức AI còn lại ở trang Thống kê

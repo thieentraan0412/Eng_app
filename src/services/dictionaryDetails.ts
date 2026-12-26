@@ -30,11 +30,13 @@ export interface WordDetails {
 interface DictionaryApiDefinition {
   definition?: string
   example?: string
+  synonyms?: string[]
 }
 
 interface DictionaryApiMeaning {
   partOfSpeech?: string
   definitions?: DictionaryApiDefinition[]
+  synonyms?: string[]
 }
 
 interface DictionaryApiPhonetic {
@@ -616,25 +618,48 @@ async function translateUsagesInOneBatch(groups: MutablePosGroup[]): Promise<voi
   }
 }
 
-async function buildWordDetails(word: string): Promise<WordDetails> {
-  const candidates = lemmaCandidates(word)
-  const [senses, exactEntries] = await Promise.all([
-    translateSenses(word),
-    fetchDictionaryEntries(word),
-  ])
-
+async function findEntries(
+  word: string,
+): Promise<{ exactEntries: DictionaryApiEntry[]; matchedLemma?: DictionaryFetchResult }> {
+  const exactEntries = await fetchDictionaryEntries(word)
   // Chỉ tốn thêm request lemma khi API thật sự không có mục cho dạng đang tra.
   // Với từ có mục chính xác, suy đoán suffix vừa thừa vừa có thể sai (news -> new).
-  let matchedLemma: DictionaryFetchResult | undefined
-  if (!exactEntries.length && candidates.length) {
-    const candidateResults = await Promise.all(
-      candidates.map(async (candidate): Promise<DictionaryFetchResult> => ({
-        candidate,
-        entries: await fetchDictionaryEntries(candidate.lemma),
-      })),
-    )
-    matchedLemma = candidateResults.find((result) => result.entries.length > 0)
-  }
+  if (exactEntries.length > 0) return { exactEntries }
+  const candidateResults = await Promise.all(
+    lemmaCandidates(word).map(async (candidate): Promise<DictionaryFetchResult> => ({
+      candidate,
+      entries: await fetchDictionaryEntries(candidate.lemma),
+    })),
+  )
+  return { exactEntries, matchedLemma: candidateResults.find((result) => result.entries.length > 0) }
+}
+
+// Từ đồng nghĩa ghi trong từ điển, theo từ loại. Dùng chung request với lookupWordDetails.
+// lemma = dạng gốc phải tra thay (cocoons -> cocoon) khi từ điển không có đúng dạng này.
+export async function dictionarySynonyms(
+  word: string,
+): Promise<{ lemma?: string; items: { word: string; pos: string }[] }> {
+  const { exactEntries, matchedLemma } = await findEntries(word)
+  const expectedPos = matchedLemma?.candidate.expectedPos
+  const items: { word: string; pos: string }[] = []
+  for (const entry of matchedLemma?.entries ?? exactEntries)
+    for (const meaning of entry.meanings ?? []) {
+      const words = [
+        ...(meaning.synonyms ?? []),
+        ...(meaning.definitions ?? []).flatMap((d) => d.synonyms ?? []),
+      ]
+      for (const pos of normalizePosList(meaning.partOfSpeech))
+        if (!expectedPos || expectedPos.includes(pos))
+          for (const synonym of words) items.push({ word: synonym, pos })
+    }
+  return { lemma: matchedLemma?.candidate.lemma, items }
+}
+
+async function buildWordDetails(word: string): Promise<WordDetails> {
+  const [senses, { exactEntries, matchedLemma }] = await Promise.all([
+    translateSenses(word),
+    findEntries(word),
+  ])
 
   const selectedLemma = shouldExposeLemma(exactEntries, matchedLemma)
     ? matchedLemma?.candidate

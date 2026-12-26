@@ -1,13 +1,8 @@
 // Luyện viết câu trong mục Trợ lý: chọn pattern + chủ đề cho câu mới, và biết
 // bài nào đang chờ nộp. AI đặt câu và chấm (supabase/functions/chat/practice.ts).
-import { PATTERN_GROUPS, type PatternItem, type PatternLevel } from '../data/task2Patterns'
-import type { ChatMessage, PracticeAnswer, PracticeSeed, PracticeTask } from './cloud/chatCloud'
-
-export const TOPICS = [
-  'Giáo dục', 'Môi trường', 'Công nghệ', 'Sức khỏe', 'Việc làm', 'Giao thông và đô thị',
-  'Gia đình và trẻ em', 'Tội phạm và luật pháp', 'Truyền thông và quảng cáo', 'Du lịch và văn hóa',
-  'Kinh tế và tiêu dùng', 'Chính phủ và xã hội',
-]
+import type { PatternLevel } from '../data/task2Patterns'
+import type { ChatMessage, PracticeAnswer, PracticeRequest, PracticeSeed, PracticeTask } from './cloud/chatCloud'
+import type { Library, Pattern } from './practiceLibrary'
 
 export const LEVELS: { id: PatternLevel; label: string }[] = [
   { id: 'basic', label: 'Cơ bản' },
@@ -15,41 +10,54 @@ export const LEVELS: { id: PatternLevel; label: string }[] = [
   { id: 'adv', label: 'Nâng cao' },
 ]
 
-/** Chuỗi rỗng = lấy ngẫu nhiên */
+/** Số câu mỗi lượt để chọn; nhiều nhất phải khớp với MAX_TASKS trong supabase/functions/chat/practice.ts */
+export const COUNTS = [1, 2, 3, 4, 5, 10, 15, 20]
+
+/** Rỗng = lấy ngẫu nhiên trong tất cả */
 export interface PracticeSetup {
-  topic: string
-  group: string
-  level: string
+  topics: string[]
+  groups: string[]
+  levels: string[]
+  count: number // số câu mỗi lượt
 }
 
 const KEY = 'chat_practice_setup'
+const ANY: PracticeSetup = { topics: [], groups: [], levels: [], count: 1 }
 
-export function loadSetup(): PracticeSetup {
+/** Lựa chọn lần trước; phần không còn trong danh sách thì về ngẫu nhiên */
+export function loadSetup(lib: Library): PracticeSetup {
   try {
-    const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<PracticeSetup>
-    return {
-      topic: TOPICS.includes(s.topic ?? '') ? s.topic! : '',
-      group: PATTERN_GROUPS.some((g) => g.id === s.group) ? s.group! : '',
-      level: LEVELS.some((l) => l.id === s.level) ? s.level! : '',
-    }
+    return fitSetup(lib, JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<PracticeSetup>)
   } catch {
-    return { topic: '', group: '', level: '' }
+    return ANY
+  }
+}
+
+/** `topic`, `group`, `level`: lựa chọn lưu từ hồi mỗi ô chỉ chọn được một */
+export function fitSetup(
+  lib: Library,
+  s: Partial<PracticeSetup> & { topic?: string; group?: string; level?: string },
+): PracticeSetup {
+  const keep = (all: string[], picked: (string | undefined)[]) => all.filter((x) => picked.includes(x))
+  return {
+    topics: keep(lib.topics.map((t) => t.name), s.topics ?? [s.topic]),
+    groups: keep(lib.groups.map((g) => g.id), s.groups ?? [s.group]),
+    levels: keep(LEVELS.map((l) => l.id), s.levels ?? [s.level]),
+    count: COUNTS.includes(s.count!) ? s.count! : 1,
   }
 }
 
 export const saveSetup = (s: PracticeSetup) => localStorage.setItem(KEY, JSON.stringify(s))
 
-export function patternsFor(s: PracticeSetup): PatternItem[] {
-  return PATTERN_GROUPS.filter((g) => !s.group || g.id === s.group)
-    .flatMap((g) => g.items)
-    .filter((i) => !s.level || i.level === s.level)
+export function patternsFor(lib: Library, s: PracticeSetup): Pattern[] {
+  const ok = (picked: string[], x: string) => !picked.length || picked.includes(x)
+  return lib.patterns.filter((p) => ok(s.groups, p.group) && ok(s.levels, p.level))
 }
 
-/** Số lần đã luyện từng giá trị trong cuộc trò chuyện này; ưu tiên cái ít gặp nhất */
-function leastUsed<T>(items: T[], name: (x: T) => string, used: string[]): T {
-  const times = (x: T) => used.filter((u) => u === name(x)).length
-  const min = Math.min(...items.map(times))
-  const pool = items.filter((x) => times(x) === min)
+/** Mục có điểm thấp nhất; nhiều mục bằng điểm thì lấy ngẫu nhiên */
+function lowest<T>(items: T[], score: (x: T) => number): T {
+  const min = Math.min(...items.map(score))
+  const pool = items.filter((x) => score(x) === min)
   return pool[Math.floor(Math.random() * pool.length)]
 }
 
@@ -61,26 +69,65 @@ export function tasksOf(m: ChatMessage): PracticeTask[] {
   const p = m.data.practice
   if (m.role !== 'assistant' || !p) return []
   if (p.kind === 'task' || p.kind === 'review') return p.tasks
-  const old = p as Partial<PracticeTask>
-  return p.kind === 'new' && old.vi ? [{ ...p, no: p.no ?? 1, level: p.level ?? '', vi: old.vi }] : []
+  if (p.kind !== 'new' || 'seeds' in p) return []
+  const { vi } = p as Partial<PracticeTask>
+  return vi ? [{ ...p, no: p.no ?? 1, level: p.level ?? '', vi }] : []
 }
 
-/** null = không có pattern nào hợp lựa chọn */
-export function nextSeed(setup: PracticeSetup, messages: ChatMessage[]): PracticeSeed | null {
-  const done = messages.flatMap(tasksOf)
-  const fresh = done.filter((t) => !t.redo)
-  const pool = patternsFor(setup)
-  if (!pool.length) return null
-  const item = leastUsed(pool, (i) => i.pattern, fresh.map((t) => t.pattern))
-  const topic = setup.topic || leastUsed(TOPICS, (t) => t, fresh.map((t) => t.topic))
-  return {
-    no: Math.max(0, ...done.map((t) => t.no)) + 1,
-    pattern: item.pattern, meaning: item.vi, example: item.ex, topic,
-    level: LEVELS.find((l) => l.id === item.level)?.label ?? '',
+const nextNo = (messages: ChatMessage[]) => Math.max(0, ...messages.flatMap(tasksOf).map((t) => t.no)) + 1
+
+/** Các câu cho lượt tới, đủ setup.count câu. Rỗng = không có pattern nào hợp lựa chọn, hoặc không còn chủ đề nào */
+export function nextSeeds(lib: Library, setup: PracticeSetup, messages: ChatMessage[]): PracticeSeed[] {
+  const pool = patternsFor(lib, setup)
+  const chosen = lib.topics.filter((t) => setup.topics.includes(t.name))
+  const topics = chosen.length ? chosen : lib.topics
+  if (!pool.length || !topics.length) return []
+  // Tính cả câu vừa chọn, để các câu trong một lượt cũng khác pattern và chủ đề nhau
+  const used: { pattern: string; topic: string }[] = messages.flatMap(tasksOf).filter((t) => !t.redo)
+  const first = nextNo(messages)
+  return Array.from({ length: setup.count }, (_, i) => {
+    const item = lowest(pool, (p) => used.filter((u) => u.pattern === p.pattern).length)
+    // Lâu gặp nhất chứ không phải ít gặp nhất: vừa thêm một chủ đề vào lựa chọn thì các chủ đề
+    // vẫn xen kẽ nhau, không dồn hết vào chủ đề mới
+    const topic = lowest(topics, (t) => used.map((u) => u.topic).lastIndexOf(t.name))
+    const seed = {
+      no: first + i,
+      pattern: item.pattern, meaning: item.meaning, example: item.example,
+      topic: topic.name,
+      level: LEVELS.find((l) => l.id === item.level)?.label ?? '',
+    }
+    used.push(seed)
+    return seed
+  })
+}
+
+/**
+ * Câu ra tiếp khi nộp bài. Lựa chọn cũ có thể không còn pattern nào (vừa ẩn bớt ở mục
+ * Tài liệu): lấy rộng ra, hết sạch thì ra lại pattern đang làm, để bài vẫn nộp được.
+ */
+export function seedsAfter(lib: Library, tasks: PracticeTask[], messages: ChatMessage[]): PracticeSeed[] {
+  const { pattern, meaning, example, topic, level } = tasks[tasks.length - 1]
+  const setup = loadSetup(lib)
+  for (const choice of [setup, { ...ANY, count: setup.count }]) {
+    const seeds = nextSeeds(lib, choice, messages)
+    if (seeds.length) return seeds
   }
+  return [{ no: nextNo(messages), pattern, meaning, example, topic, level }]
 }
 
-export const newSentenceText = (s: PracticeSeed) => `Câu mới · ${s.topic} · ${s.pattern}`
+const oneOrAll = (seeds: PracticeSeed[]) => (seeds.length === 1 ? seeds[0] : seeds)
+export const newRequest = (seeds: PracticeSeed[]): PracticeRequest =>
+  seeds.length === 1 ? { kind: 'new', ...seeds[0] } : { kind: 'new', seeds }
+export const submitRequest = (answers: PracticeAnswer[], next: PracticeSeed[]): PracticeRequest => ({
+  kind: 'submit', answers, next: oneOrAll(next),
+})
+
+export function newSentenceText(seeds: PracticeSeed[]): string {
+  if (seeds.length === 1) return `Câu mới · ${seeds[0].topic} · ${seeds[0].pattern}`
+  const topics = [...new Set(seeds.map((s) => s.topic))]
+  const more = topics.length > 5 ? ` và ${topics.length - 3} chủ đề khác` : ''
+  return `${seeds.length} câu mới · ${(more ? topics.slice(0, 3) : topics).join(', ')}${more}`
+}
 export const submitText = (answers: PracticeAnswer[]) => answers.map((a) => `Câu ${a.no}: ${a.answer}`).join('\n')
 
 /** Id của tin có bài đang chờ nộp: bài mới nhất, và chưa nộp lần nào */
@@ -90,6 +137,18 @@ export function openTaskId(messages: ChatMessage[]): string | null {
     if (m.role === 'user' && m.data.practice) return null // đã nộp, hoặc đang xin câu mới
   }
   return null
+}
+
+/** "1", "1 và 2", "2, 4 và 6 đến 20" */
+export function listNos(tasks: { no: number }[]): string {
+  const runs: number[][] = []
+  for (const { no } of tasks) {
+    const run = runs.at(-1)
+    if (run?.at(-1) === no - 1) run.push(no)
+    else runs.push([no])
+  }
+  const items = runs.flatMap((r) => (r.length > 2 ? [`${r[0]} đến ${r.at(-1)}`] : r.map(String)))
+  return items.length > 1 ? `${items.slice(0, -1).join(', ')} và ${items.at(-1)}` : (items[0] ?? '')
 }
 
 /** Khóa lưu câu đang viết dở trong chatStore.drafts */

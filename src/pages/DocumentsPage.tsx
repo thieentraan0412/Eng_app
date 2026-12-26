@@ -1,798 +1,667 @@
-// Trang "Tài liệu" — thư viện tài liệu song ngữ + trình đọc.
-//  - Thư viện: thẻ từng tài liệu, các phần chính (bấm để mở đúng phần), tiến độ đọc.
-//  - Trình đọc: Song ngữ / Tiếng Việt / English, mục lục bám theo vị trí đọc, bộ lọc pattern
-//    của tài liệu, tìm trong tài liệu (Ctrl+F), nhớ chỗ đang đọc để lần sau đọc tiếp.
-// Nội dung nằm trong cây DOM của app (không dùng iframe) nên bôi chữ để dịch / lưu từ
-// vẫn chạy như ở trang Đọc. Dữ liệu: src/data/documents.ts · src/services/docContent.ts
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type RefObject,
-} from 'react'
-import { createPortal, flushSync } from 'react-dom'
+// Trang "Tài liệu" — thêm, sửa, bỏ chủ đề và pattern mà Trợ lý dùng khi ra câu luyện viết.
+//  - Mục có sẵn: bỏ đi chỉ là ẩn, khôi phục được; sửa rồi vẫn về được bản gốc.
+//  - Mục tự thêm: xóa là mất hẳn nên phải hỏi lại.
+// Cách gộp và lưu theo tài khoản: src/services/practiceLibrary.ts
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import ConfirmDialog from '../components/ConfirmDialog'
 import Icon from '../components/Icon'
-import { DOCUMENTS, findDocument, type DocMeta } from '../data/documents'
+import { useAuth } from '../contexts/AuthContext'
+import type { PatternLevel } from '../data/task2Patterns'
+import { LEVELS } from '../services/chatPractice'
+import { errReason, isMissingSchema } from '../services/cloud/cloudError'
+import { foldQuery } from '../services/docSearch'
 import {
-  parseDocument,
-  readProgress,
-  saveProgress,
-  type DocStats,
-  type DocTocItem,
-  type ParsedDoc,
-} from '../services/docContent'
-import {
-  buildIndex,
-  clearMatches,
-  findRanges,
-  paintMatches,
-  type DocSearchIndex,
-} from '../services/docSearch'
+  changeLibrary, dropRow, putRow, reloadLibrary, setHidden, usePracticeLibrary,
+  type Change, type Group, type Kind, type Library, type Pattern, type Topic,
+} from '../services/practiceLibrary'
 import '../styles/documents.css'
 
-type LangMode = 'both' | 'vi' | 'en'
+const levelLabel = (id: string) => LEVELS.find((l) => l.id === id)?.label ?? ''
+const tidy = (s: string) => s.replace(/\s+/g, ' ').trim()
+const same = (a: string, b: string) => tidy(a).toLowerCase() === tidy(b).toLowerCase()
 
-const LANG_KEY = 'docs_lang'
-const OPEN_KEY = 'docs_open'
-const MAX_HITS = 500
+const saveError = (e: unknown) =>
+  isMissingSchema(e, 'practice_library')
+    ? 'Chưa lưu được: cần chạy file supabase/practice_library.sql trên Supabase trước.'
+    : `Chưa lưu được: ${errReason(e)}. Hãy thử lại.`
 
-const LANG_OPTIONS: { v: LangMode; label: string; short: string; title: string }[] = [
-  { v: 'both', label: 'Song ngữ', short: 'VI+EN', title: 'Hiện song song tiếng Việt và tiếng Anh' },
-  { v: 'vi', label: 'Tiếng Việt', short: 'VI', title: 'Chỉ hiện tiếng Việt' },
-  { v: 'en', label: 'English', short: 'EN', title: 'Chỉ hiện tiếng Anh' },
-]
+// Chữ đang gõ dở, giữ lại khi chuyển tab hoặc sang trang khác. Khóa: id mục đang sửa, hoặc "new:…"
+const drafts = new Map<string, unknown>()
 
-// localStorage có thể bị chặn (cửa sổ riêng tư…) — mọi lần đọc/ghi đều bọc try/catch
-function storeGet(key: string): string | null {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null
+function useDraft<T>(key: string, initial: T) {
+  const [value, setValue] = useState<T>(() => (drafts.get(key) as T | undefined) ?? initial)
+  const change = (next: T) => {
+    drafts.set(key, next)
+    setValue(next)
   }
-}
-function storeSet(key: string, value: string | null) {
-  try {
-    if (value === null) localStorage.removeItem(key)
-    else localStorage.setItem(key, value)
-  } catch {
-    /* bỏ qua */
-  }
+  return [value, change, () => drafts.delete(key)] as const
 }
 
-function readLang(): LangMode {
-  const v = storeGet(LANG_KEY)
-  return v === 'vi' || v === 'en' ? v : 'both'
+/** Mở/đóng ô sửa; đóng lại thì con trỏ về nút đã mở */
+function useEditing(key: string) {
+  const [editing, setEditing] = useState(() => drafts.has(key))
+  const opener = useRef<HTMLButtonElement>(null)
+  const was = useRef(editing)
+  useEffect(() => {
+    if (was.current && !editing) opener.current?.focus()
+    was.current = editing
+  }, [editing])
+  return { editing, setEditing, opener }
 }
 
-const reduceMotion = () =>
-  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-
-/** Nhãn đầy đủ của một mục: "3. 12 hướng phát triển ý › 1. Chính phủ" */
-function placeLabel(toc: DocTocItem[], id: string | undefined): string {
-  const item = toc.find((t) => t.id === id)
-  if (!item) return ''
-  const own = item.num ? `${item.num}. ${item.vi}` : item.vi
-  if (item.level === 2) return own
-  const parent = toc.find((t) => t.id === item.parent)
-  // Mục con đánh số kiểu 2.1 đã tự nói nó thuộc phần nào
-  if (!parent || item.num.includes('.')) return own
-  return `${parent.num}. ${parent.vi} › ${own}`
+interface Notice {
+  text: string
+  error?: boolean
+  undo?: () => void
 }
 
-function StatsList({ stats }: { stats: DocStats }) {
-  const items: [number, string][] = [
-    [stats.parts, 'phần'],
-    [stats.directions, 'hướng phát triển ý'],
-    [stats.patterns, 'collocation & pattern'],
-    [stats.examples, 'câu mẫu'],
-  ]
-  return (
-    <ul className="doc-stats">
-      {items
-        .filter(([n]) => n > 0)
-        .map(([n, label]) => (
-          <li key={label}>
-            <b>{n}</b>
-            {label}
-          </li>
-        ))}
-    </ul>
-  )
-}
-
-// ================================================================== Trang
-interface OpenState {
-  id: string
-  /** undefined = đọc tiếp chỗ cũ · null = từ đầu · id = mở đúng mục */
-  at?: string | null
+/** Việc các dòng cần gọi lên trang */
+interface Actions {
+  lib: Library
+  locked: boolean
+  /** Lưu rồi báo xong; lỗi thì ném ra để ô nhập hiện tại chỗ và giữ nguyên chữ đã gõ */
+  save: (change: Change, done: string) => Promise<void>
+  /** Như save nhưng lỗi hiện ở thanh thông báo */
+  run: (change: Change, done: string, undo?: Change) => void
+  remove: (kind: Kind, id: string, name: string) => void
 }
 
 export default function DocumentsPage() {
-  const [open, setOpen] = useState<OpenState | null>(() => {
-    const id = storeGet(OPEN_KEY)
-    return findDocument(id) ? { id: id as string } : null
-  })
-  const meta = findDocument(open?.id)
+  const { user } = useAuth()
+  const { lib, status, saving } = usePracticeLibrary(user?.id)
+  const [tab, setTab] = useState<'topics' | 'patterns'>('topics')
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const [deleting, setDeleting] = useState<{ kind: Kind; id: string; name: string } | null>(null)
+  const cancelDelete = useCallback(() => setDeleting(null), [])
 
-  const openDoc = (id: string, at?: string | null) => {
-    storeSet(OPEN_KEY, id)
-    setOpen({ id, at })
+  useEffect(() => {
+    if (!notice || notice.error) return
+    const timer = setTimeout(() => setNotice(null), 8000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  const save = async (change: Change, done: string) => {
+    setNotice(null)
+    await changeLibrary(change)
+    setNotice({ text: done })
   }
-  const backToLibrary = () => {
-    storeSet(OPEN_KEY, null)
-    setOpen(null)
+  const run = (change: Change, done: string, undo?: Change) => {
+    setNotice(null)
+    changeLibrary(change).then(
+      () => setNotice({ text: done, undo: undo && (() => run(undo, 'Đã hoàn tác.')) }),
+      (e) => setNotice({ text: saveError(e), error: true }),
+    )
   }
-
-  if (meta && open) return <DocReader key={meta.id} meta={meta} at={open.at} onBack={backToLibrary} />
-  return <DocLibrary onOpen={openDoc} />
-}
-
-// ================================================================== Thư viện
-function DocLibrary({ onOpen }: { onOpen: (id: string, at?: string | null) => void }) {
-  const docs = useMemo(() => DOCUMENTS.map((meta) => ({ meta, parsed: parseDocument(meta) })), [])
-  const progress = useMemo(readProgress, [])
-
-  useLayoutEffect(() => {
-    // Khung cuộn dùng chung giữa các trang: về đầu khi vào thư viện
-    document.querySelector('.content')?.scrollTo({ top: 0 })
-  }, [])
+  const remove = (kind: Kind, id: string, name: string) => {
+    if (lib.origin(id) === 'own') setDeleting({ kind, id, name })
+    else run(setHidden(id, true), `Đã ẩn “${name}”.`, setHidden(id, false))
+  }
+  const actions: Actions = { lib, locked: saving || status === 'loading' || status === 'setup', save, run, remove }
 
   return (
-    <div className="page doc-lib">
-      <header className="doc-lib-head">
+    <div className="page lib-page" aria-busy={status === 'loading'}>
+      <header className="lib-head">
         <h1>Tài liệu</h1>
-        <p>
-          Tài liệu học song ngữ Việt – Anh, đọc được cả trên app lẫn web. Đổi Song ngữ / Tiếng Việt /
-          English, tìm nhanh bằng Ctrl+F và đọc tiếp đúng chỗ đã dừng.
-        </p>
+        <p>Chủ đề và pattern mà Trợ lý dùng khi ra câu luyện viết. Thay đổi được lưu theo tài khoản, máy nào cũng thấy.</p>
       </header>
 
-      <ul className="doc-list">
-        {docs.map(({ meta, parsed }) => {
-          const p = progress[meta.id]
-          const pct = p ? Math.max(1, Math.min(100, Math.round(p.pct))) : 0
-          const place = p ? placeLabel(parsed.toc, p.section) : ''
-          return (
-            <li key={meta.id} className="doc-card">
-              <button
-                type="button"
-                className="doc-cover"
-                onClick={() => onOpen(meta.id)}
-                tabIndex={-1}
-                aria-hidden="true"
-              >
-                <span className="doc-cover-page">
-                  <i />
-                  <i />
-                </span>
-                <span className="doc-cover-tag">VI · EN</span>
-              </button>
-
-              <div className="doc-card-main">
-                <span className="doc-eyebrow">{meta.eyebrow}</span>
-                <h2 className="doc-card-title">
-                  <button type="button" onClick={() => onOpen(meta.id)}>
-                    {parsed.title}
-                  </button>
-                </h2>
-                <p className="doc-card-en" lang="en">
-                  {parsed.titleEn}
-                </p>
-                <p className="doc-card-sum">{meta.summary}</p>
-                <StatsList stats={parsed.stats} />
-                <div className="doc-parts" aria-label="Mở nhanh một phần">
-                  {parsed.toc
-                    .filter((t) => t.level === 2)
-                    .map((t) => (
-                      <button
-                        type="button"
-                        key={t.id}
-                        className="doc-part"
-                        onClick={() => onOpen(meta.id, t.id)}
-                        title={`Mở phần ${t.num}. ${t.vi}`}
-                      >
-                        {t.num && <span>{t.num}</span>}
-                        {t.vi}
-                      </button>
-                    ))}
-                </div>
-              </div>
-
-              <div className="doc-card-side">
-                {p ? (
-                  <>
-                    <div className="doc-prog">
-                      <div className="doc-prog-top">
-                        <span>Đã đọc</span>
-                        <b>{pct}%</b>
-                      </div>
-                      <div className="doc-prog-bar">
-                        <i style={{ width: `${pct}%` }} />
-                      </div>
-                      {place && <small title={place}>Đang ở: {place}</small>}
-                    </div>
-                    <button type="button" className="doc-btn doc-btn-primary" onClick={() => onOpen(meta.id)}>
-                      Đọc tiếp <Icon name="right" />
-                    </button>
-                    <button type="button" className="doc-btn doc-btn-ghost" onClick={() => onOpen(meta.id, null)}>
-                      Đọc từ đầu
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="doc-btn doc-btn-primary" onClick={() => onOpen(meta.id)}>
-                    Bắt đầu đọc <Icon name="right" />
-                  </button>
-                )}
-              </div>
-            </li>
-          )
-        })}
-      </ul>
-    </div>
-  )
-}
-
-// ================================================================== Trình đọc
-// Nội dung tĩnh: chỉ gắn một lần. Bộ lọc, tô sáng… thao tác thẳng trên DOM này.
-const DocBody = memo(function DocBody({ html, bodyRef }: { html: string; bodyRef: RefObject<HTMLDivElement> }) {
-  return <div className="doc-body" ref={bodyRef} dangerouslySetInnerHTML={{ __html: html }} />
-})
-
-interface ReaderProps {
-  meta: DocMeta
-  at?: string | null
-  onBack: () => void
-}
-
-function DocReader({ meta, at, onBack }: ReaderProps) {
-  const parsed: ParsedDoc = useMemo(() => parseDocument(meta), [meta])
-  const toc = parsed.toc
-
-  const [lang, setLang] = useState<LangMode>(readLang)
-  const [level, setLevel] = useState('all')
-  const [skill, setSkill] = useState('all')
-  const [active, setActive] = useState(toc[0]?.id ?? '')
-  const [tocOpen, setTocOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const [hits, setHits] = useState<Range[]>([])
-  const [hit, setHit] = useState(0)
-
-  const rootRef = useRef<HTMLDivElement>(null)
-  const barRef = useRef<HTMLDivElement>(null)
-  const bodyRef = useRef<HTMLDivElement>(null)
-  const tocRef = useRef<HTMLElement>(null)
-  const progressRef = useRef<HTMLElement>(null)
-  const searchRef = useRef<HTMLInputElement>(null)
-  const scrollerRef = useRef<HTMLElement | null>(null)
-  const indexRef = useRef<DocSearchIndex | null>(null)
-  const placeRef = useRef({ section: '', pct: 0 })
-
-  // ---------- Khoảng bị che bởi các thanh dính phía trên (thanh công cụ, nhãn cột, bộ lọc)
-  const stickyOffset = useCallback((el: Element | null) => {
-    const root = rootRef.current
-    if (!root) return 0
-    let off = barRef.current?.offsetHeight ?? 0
-    const colbar = root.querySelector<HTMLElement>('.doc-colbar')
-    if (colbar && getComputedStyle(colbar).display !== 'none') off += colbar.offsetHeight
-    const zone = el?.closest('.dc-patzone')
-    const filters = zone?.querySelector<HTMLElement>(':scope > .dc-filters')
-    if (filters && getComputedStyle(filters).position === 'sticky') off += filters.offsetHeight
-    return off + 12
-  }, [])
-
-  const findTarget = useCallback(
-    (id: string) => bodyRef.current?.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`) ?? null,
-    [],
-  )
-
-  const scrollToId = useCallback(
-    (id: string, smooth = true) => {
-      const sc = scrollerRef.current
-      const el = findTarget(id)
-      if (!sc || !el) return
-      const top = el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - stickyOffset(el)
-      sc.scrollTo({ top: Math.max(0, top), behavior: smooth && !reduceMotion() ? 'smooth' : 'auto' })
-      setActive(id)
-    },
-    [findTarget, stickyOffset],
-  )
-
-  // ---------- Biến CSS cho các lớp dính:
-  //  --doc-bar-h: chiều cao thanh công cụ (nhãn cột, bộ lọc, mục lục dính ngay dưới nó)
-  //  --doc-stick: Chrome tính `top` của sticky từ mép padding của khung cuộn, mà .content
-  //               có padding-top → bù âm đúng bằng padding để thanh dính sát mép trên.
-  useLayoutEffect(() => {
-    const bar = barRef.current
-    const root = rootRef.current
-    if (!bar || !root) return
-    const sc = root.closest<HTMLElement>('.content')
-    const apply = () => {
-      root.style.setProperty('--doc-bar-h', `${bar.offsetHeight}px`)
-      const pad = sc ? parseFloat(getComputedStyle(sc).paddingTop) || 0 : 0
-      root.style.setProperty('--doc-stick', `${-pad}px`)
-    }
-    apply()
-    const ro = new ResizeObserver(apply)
-    ro.observe(bar)
-    if (sc) ro.observe(sc)
-    return () => ro.disconnect()
-  }, [])
-
-  // ---------- Vị trí mở: mục được chọn / chỗ đọc lần trước / đầu trang
-  useLayoutEffect(() => {
-    const root = rootRef.current
-    if (!root) return
-    const sc = (root.closest('.content') as HTMLElement | null) ?? (document.scrollingElement as HTMLElement)
-    scrollerRef.current = sc
-    const target = at === undefined ? readProgress()[meta.id]?.section : at
-    if (!target || !findTarget(target)) {
-      sc.scrollTop = 0
-      return
-    }
-    scrollToId(target, false)
-    // Phông chữ nạp xong có thể làm phần phía trên dài ra và đẩy lệch mục vừa mở:
-    // căn lại vài lần trong lúc đầu, trừ khi người dùng đã tự cuộn / bấm.
-    let touched = false
-    let cancelled = false
-    const mark = () => {
-      touched = true
-    }
-    const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
-    events.forEach((ev) => window.addEventListener(ev, mark, { capture: true, passive: true }))
-    const realign = () => {
-      if (!touched && !cancelled) scrollToId(target, false)
-    }
-    void document.fonts?.ready.then(realign)
-    const timers = [window.setTimeout(realign, 350), window.setTimeout(realign, 1200)]
-    return () => {
-      cancelled = true
-      timers.forEach((t) => window.clearTimeout(t))
-      events.forEach((ev) => window.removeEventListener(ev, mark, { capture: true }))
-    }
-    // chỉ chạy lúc mở tài liệu
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  // ---------- Theo dõi cuộn: mục đang đọc, % đã đọc, lưu chỗ đọc
-  useEffect(() => {
-    const sc = scrollerRef.current
-    if (!sc) return
-    const targets = toc
-      .map((t) => ({ id: t.id, el: findTarget(t.id) }))
-      .filter((t): t is { id: string; el: HTMLElement } => t.el !== null)
-      .map((t) => ({ ...t, inZone: Boolean(t.el.closest('.dc-patzone')) }))
-
-    let raf = 0
-    let saveTimer = 0
-    const save = () => {
-      window.clearTimeout(saveTimer)
-      saveTimer = 0
-      saveProgress(meta.id, { ...placeRef.current, at: Date.now() })
-    }
-    const measure = () => {
-      raf = 0
-      const top = sc.getBoundingClientRect().top
-      const baseOff = stickyOffset(null)
-      const zoneEl = targets.find((t) => t.inZone)?.el
-      const zoneOff = zoneEl ? stickyOffset(zoneEl) : baseOff
-      const max = sc.scrollHeight - sc.clientHeight
-      const ratio = max > 0 ? sc.scrollTop / max : 1
-      // reached = mục cuối cùng đã cuộn tới ('' khi còn ở phần mở đầu, trước mục 1)
-      let reached = ''
-      if (ratio > 0.995 && targets.length) reached = targets[targets.length - 1].id
-      else
-        for (const t of targets) {
-          const y = t.el.getBoundingClientRect().top - top - (t.inZone ? zoneOff : baseOff)
-          if (y <= 24) reached = t.id
-          else break
-        }
-      // Thanh tiến độ cập nhật thẳng trên DOM, không render lại cả trình đọc mỗi khung hình
-      if (progressRef.current) progressRef.current.style.transform = `scaleX(${ratio})`
-      setActive(reached || targets[0]?.id || '')
-      placeRef.current = { section: reached, pct: Math.round(ratio * 1000) / 10 }
-    }
-    // Chỉ lưu chỗ đọc khi người dùng thật sự cuộn (mở ra rồi thoát ngay thì không tính)
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(measure)
-      window.clearTimeout(saveTimer)
-      saveTimer = window.setTimeout(save, 600)
-    }
-    const onResize = () => {
-      if (!raf) raf = requestAnimationFrame(measure)
-    }
-    measure()
-    sc.addEventListener('scroll', onScroll, { passive: true })
-    window.addEventListener('resize', onResize)
-    return () => {
-      sc.removeEventListener('scroll', onScroll)
-      window.removeEventListener('resize', onResize)
-      if (raf) cancelAnimationFrame(raf)
-      if (saveTimer) save()
-    }
-  }, [toc, meta.id, findTarget, stickyOffset])
-
-  // ---------- Bộ lọc mức / kỹ năng của bảng pattern (nút nằm sẵn trong nội dung)
-  useLayoutEffect(() => {
-    const body = bodyRef.current
-    if (!body) return
-    body.querySelectorAll<HTMLElement>('.dc-seg[data-filter]').forEach((seg) => {
-      const value = seg.dataset.filter === 'level' ? level : skill
-      seg.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
-        b.setAttribute('aria-pressed', String((b.dataset.v ?? 'all') === value))
-      })
-    })
-    const rowShown = (r: HTMLElement) =>
-      (level === 'all' || r.dataset.level === level) && (skill === 'all' || (r.dataset.skill ?? '').includes(skill))
-    let shown = 0
-    body.querySelectorAll<HTMLElement>('.dc-grp').forEach((g) => {
-      const rows = Array.from(g.querySelectorAll<HTMLElement>('.dc-pat'))
-      const visible = rows.filter((r) => {
-        r.classList.remove('dc-first-visible')
-        return rowShown(r)
-      })
-      const empty = visible.length === 0
-      g.classList.toggle('dc-is-empty', empty)
-      visible[0]?.classList.add('dc-first-visible')
-      shown += visible.length
-      // Nhóm không có tiêu đề riêng (trong 12 hướng): ẩn luôn nhãn ngay phía trên nó
-      const label = g.previousElementSibling
-      if (label?.classList.contains('dc-sub') && !g.querySelector('.dc-grp-h')) {
-        label.classList.toggle('dc-is-empty', empty)
-      }
-    })
-    const count = body.querySelector('.dc-fcount')
-    if (count) count.textContent = `${shown} / ${body.querySelectorAll('.dc-pat').length} mục`
-    indexRef.current = null
-  }, [level, skill])
-
-  const onBodyClick = (e: ReactMouseEvent) => {
-    const btn = (e.target as Element).closest<HTMLButtonElement>('.dc-seg[data-filter] button')
-    const seg = btn?.closest<HTMLElement>('.dc-seg[data-filter]')
-    if (!btn || !seg) return
-    const v = btn.dataset.v ?? 'all'
-    if (seg.dataset.filter === 'level') setLevel(v)
-    else if (seg.dataset.filter === 'skill') setSkill(v)
-  }
-
-  // ---------- Đổi ngôn ngữ: giữ nguyên đoạn đang đọc ở đúng chỗ trên màn hình
-  const changeLang = (mode: LangMode) => {
-    if (mode === lang) return
-    storeSet(LANG_KEY, mode)
-    const sc = scrollerRef.current
-    const body = bodyRef.current
-    let anchor: Element | null = null
-    let before = 0
-    if (sc && body) {
-      const box = body.getBoundingClientRect()
-      // Mép dưới của các lớp đang dính (thanh công cụ, nhãn cột, bộ lọc) — dò ngay dưới đó
-      let y = barRef.current?.getBoundingClientRect().bottom ?? sc.getBoundingClientRect().top
-      rootRef.current?.querySelectorAll<HTMLElement>('.doc-colbar, .dc-filters').forEach((el) => {
-        const r = el.getBoundingClientRect()
-        if (r.height && r.top <= y + 1 && getComputedStyle(el).position === 'sticky') y = Math.max(y, r.bottom)
-      })
-      y += 4
-      if (box.top < y) {
-        const hitEl = document.elementFromPoint(box.left + 24, y)
-        anchor = hitEl?.closest('.dc-pair, h2, h3, .dc-sub, .dc-hint, .dc-bi') ?? null
-        if (anchor && body.contains(anchor)) before = anchor.getBoundingClientRect().top
-        else anchor = null
-      }
-    }
-    indexRef.current = null
-    flushSync(() => setLang(mode))
-    if (anchor && sc) sc.scrollTop += anchor.getBoundingClientRect().top - before
-  }
-
-  // ---------- Tìm trong tài liệu
-  useEffect(() => {
-    const body = bodyRef.current
-    const sc = scrollerRef.current
-    if (!body) return
-    if (query.trim().length < 2) {
-      setHits([])
-      setHit(0)
-      return
-    }
-    const timer = window.setTimeout(() => {
-      if (!indexRef.current) indexRef.current = buildIndex(body)
-      const ranges = findRanges(indexRef.current, query, MAX_HITS)
-      // Bắt đầu từ kết quả đầu tiên tính từ chỗ đang đọc, không nhảy ngược về đầu
-      let first = 0
-      if (sc && ranges.length) {
-        const y = sc.getBoundingClientRect().top + stickyOffset(null)
-        first = Math.max(
-          0,
-          ranges.findIndex((r) => r.getBoundingClientRect().top >= y),
-        )
-      }
-      setHits(ranges)
-      setHit(first)
-    }, 160)
-    return () => window.clearTimeout(timer)
-  }, [query, lang, level, skill, stickyOffset])
-
-  useEffect(() => {
-    paintMatches(hits, hit)
-    const range = hits[hit]
-    const sc = scrollerRef.current
-    if (!range || !sc) return
-    const rect = range.getBoundingClientRect()
-    const box = sc.getBoundingClientRect()
-    const off = stickyOffset(range.startContainer.parentElement)
-    if (rect.top < box.top + off || rect.bottom > box.bottom - 24) {
-      const goal = off + (sc.clientHeight - off) / 2
-      sc.scrollTo({ top: sc.scrollTop + rect.top - box.top - goal })
-    }
-  }, [hits, hit, stickyOffset])
-
-  useEffect(() => () => clearMatches(), [])
-
-  const step = (dir: 1 | -1) => {
-    if (hits.length) setHit((i) => (i + dir + hits.length) % hits.length)
-  }
-
-  const onFindKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      step(e.shiftKey ? -1 : 1)
-    } else if (e.key === 'Escape') {
-      setQuery('')
-      e.currentTarget.blur()
-    }
-  }
-
-  // Ctrl+F / ⌘F: tìm trong tài liệu (Electron không có ô tìm của trình duyệt)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault()
-        searchRef.current?.focus()
-        searchRef.current?.select()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
-  // ---------- Mục lục
-  useEffect(() => {
-    if (!tocOpen) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTocOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [tocOpen])
-
-  // Giữ mục đang đọc trong tầm nhìn của cột mục lục (chỉ cuộn cột này, không đụng trang)
-  useEffect(() => {
-    const nav = tocRef.current
-    const item = nav?.querySelector<HTMLElement>('.doc-toc-link.is-active')
-    if (!nav || !item || nav.scrollHeight <= nav.clientHeight) return
-    const top = item.offsetTop - nav.offsetTop
-    if (top < nav.scrollTop + 8 || top + item.offsetHeight > nav.scrollTop + nav.clientHeight - 8) {
-      nav.scrollTop = top - nav.clientHeight / 2
-    }
-  }, [active])
-
-  const activeItem = toc.find((t) => t.id === active)
-  const activeParent = activeItem?.parent ?? ''
-  const label = (t: DocTocItem) => (lang === 'en' ? t.en : t.vi)
-
-  const renderToc = (expandAll: boolean, onPick?: () => void) => (
-    <ol className="doc-toc-list">
-      {toc
-        .filter((t) => t.level === 2)
-        .map((h) => {
-          const kids = toc.filter((t) => t.level === 3 && t.parent === h.id)
-          const current = activeParent === h.id
-          return (
-            <li key={h.id}>
-              <button
-                type="button"
-                className={[
-                  'doc-toc-link',
-                  current ? 'is-current' : '',
-                  active === h.id ? 'is-active' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                aria-current={active === h.id ? 'location' : undefined}
-                onClick={() => {
-                  onPick?.()
-                  scrollToId(h.id)
-                }}
-              >
-                <span className="doc-toc-num">{h.num}</span>
-                <span>{label(h)}</span>
-              </button>
-              {kids.length > 0 && (expandAll || current) && (
-                <ol>
-                  {kids.map((k) => (
-                    <li key={k.id}>
-                      <button
-                        type="button"
-                        className={active === k.id ? 'doc-toc-link doc-toc-sub is-active' : 'doc-toc-link doc-toc-sub'}
-                        aria-current={active === k.id ? 'location' : undefined}
-                        onClick={() => {
-                          onPick?.()
-                          scrollToId(k.id)
-                        }}
-                      >
-                        <span className="doc-toc-num">{k.num}</span>
-                        <span>{label(k)}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </li>
-          )
-        })}
-    </ol>
-  )
-
-  const parentItem = toc.find((t) => t.id === activeParent)
-  const where = [parentItem, activeItem?.level === 3 ? activeItem : undefined]
-    .filter((t): t is DocTocItem => Boolean(t))
-    .map((t) => `${t.num ? `${t.num}. ` : ''}${label(t)}`)
-    .join(' › ')
-  const queryReady = query.trim().length >= 2
-
-  return (
-    <div className="page page-wide doc-page">
-      <div
-        className="doc-reader"
-        ref={rootRef}
-        data-lang={lang === 'both' ? undefined : lang}
-        data-level={level === 'all' ? undefined : level}
-        data-skill={skill === 'all' ? undefined : skill}
-      >
-        <div className="doc-bar" ref={barRef}>
-          <button type="button" className="doc-back" onClick={onBack} title="Về danh sách tài liệu">
-            <Icon name="left" />
-            <span>Tài liệu</span>
+      {(status === 'setup' || status === 'offline') && (
+        <div className="lib-alert" role="alert">
+          <Icon name="alert" />
+          {status === 'setup' ? (
+            <p>
+              Chưa thêm, bớt được. Hãy chạy file <code>supabase/practice_library.sql</code> trong SQL Editor của Supabase,
+              rồi bấm Tải lại.
+            </p>
+          ) : (
+            <p>Chưa tải được thay đổi mới nhất, đang hiện bản lưu trên máy này. Kiểm tra kết nối mạng.</p>
+          )}
+          <button type="button" className="btn small" onClick={reloadLibrary}>
+            Tải lại
           </button>
-          <div className="doc-bar-title">
-            <b>{lang === 'en' ? parsed.titleEn : parsed.title}</b>
-            {where && <small>{where}</small>}
-          </div>
-
-          <label className="doc-find">
-            <Icon name="search" />
-            <input
-              ref={searchRef}
-              type="search"
-              value={query}
-              placeholder="Tìm trong tài liệu…"
-              title="Tìm trong tài liệu (Ctrl+F) — không cần gõ dấu"
-              aria-label="Tìm trong tài liệu"
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={onFindKey}
-            />
-            {queryReady && (
-              <span className="doc-find-count" aria-live="polite">
-                {hits.length ? `${hit + 1}/${hits.length}${hits.length >= MAX_HITS ? '+' : ''}` : 'Không thấy'}
-              </span>
-            )}
-            {hits.length > 1 && (
-              <>
-                <button type="button" className="doc-find-btn" onClick={() => step(-1)} aria-label="Kết quả trước" title="Kết quả trước (Shift+Enter)">
-                  <Icon name="down" className="doc-flip" />
-                </button>
-                <button type="button" className="doc-find-btn" onClick={() => step(1)} aria-label="Kết quả sau" title="Kết quả sau (Enter)">
-                  <Icon name="down" />
-                </button>
-              </>
-            )}
-          </label>
-
-          <div className="doc-seg" role="group" aria-label="Ngôn ngữ hiển thị">
-            {LANG_OPTIONS.map((o) => (
-              <button
-                type="button"
-                key={o.v}
-                aria-pressed={lang === o.v}
-                title={o.title}
-                onClick={() => changeLang(o.v)}
-              >
-                <span className="doc-seg-full">{o.label}</span>
-                <span className="doc-seg-short">{o.short}</span>
-              </button>
-            ))}
-          </div>
-
-          <button type="button" className="doc-toc-btn" onClick={() => setTocOpen(true)} aria-haspopup="dialog">
-            <Icon name="menu" />
-            <span>Mục lục</span>
-          </button>
-
-          <div className="doc-progress" aria-hidden="true">
-            <i ref={progressRef} />
-          </div>
         </div>
+      )}
 
-        <div className="doc-layout">
-          <nav className="doc-toc" ref={tocRef} aria-label="Mục lục">
-            <p className="doc-toc-label">Mục lục</p>
-            {renderToc(false)}
-          </nav>
-
-          <article className="doc-main" onClick={onBodyClick}>
-            <header className="doc-hero">
-              <span className="doc-eyebrow">{meta.eyebrow} · Song ngữ Việt – Anh</span>
-              {lang === 'en' ? (
-                <h1 className="doc-title" lang="en">
-                  {parsed.titleEn}
-                </h1>
-              ) : (
-                <h1 className="doc-title">{parsed.title}</h1>
-              )}
-              {lang === 'both' && (
-                <p className="doc-title-en" lang="en">
-                  {parsed.titleEn}
-                </p>
-              )}
-              <StatsList stats={parsed.stats} />
-            </header>
-
-            {lang === 'both' && (
-              <div className="doc-colbar" aria-hidden="true">
-                <span>Tiếng Việt</span>
-                <span>English</span>
-              </div>
-            )}
-
-            <DocBody html={parsed.html} bodyRef={bodyRef} />
-
-            <footer className="doc-end">
-              <span>Hết tài liệu.</span>
-              <div>
-                <button
-                  type="button"
-                  className="doc-btn doc-btn-ghost"
-                  onClick={() => scrollerRef.current?.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' })}
-                >
-                  Lên đầu trang
-                </button>
-                <button type="button" className="doc-btn" onClick={onBack}>
-                  <Icon name="left" /> Về danh sách tài liệu
-                </button>
-              </div>
-            </footer>
-          </article>
-        </div>
+      <div className="lib-tabs" role="group" aria-label="Chọn danh sách">
+        <button type="button" aria-pressed={tab === 'topics'} onClick={() => setTab('topics')}>
+          Chủ đề <span>{lib.topics.length}</span>
+        </button>
+        <button type="button" aria-pressed={tab === 'patterns'} onClick={() => setTab('patterns')}>
+          Pattern <span>{lib.patterns.length}</span>
+        </button>
       </div>
 
-      {tocOpen &&
-        createPortal(
-          <div className="doc-sheet-wrap" onClick={() => setTocOpen(false)}>
-            <div
-              className="doc-sheet"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Mục lục"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="doc-sheet-head">
-                <b>Mục lục</b>
-                <button type="button" className="doc-find-btn" onClick={() => setTocOpen(false)} aria-label="Đóng mục lục">
-                  <Icon name="x" />
-                </button>
-              </div>
-              <nav className="doc-sheet-body" aria-label="Mục lục">
-                {renderToc(true, () => setTocOpen(false))}
-              </nav>
-            </div>
-          </div>,
-          document.body,
+      {tab === 'topics' ? <Topics {...actions} /> : <Patterns {...actions} />}
+
+      <div className="lib-live" role="status">
+        {notice && (
+          <div className={notice.error ? 'lib-notice is-error' : 'lib-notice'}>
+            <span>{notice.text}</span>
+            {notice.undo && (
+              <button type="button" className="btn small" onClick={notice.undo}>
+                Hoàn tác
+              </button>
+            )}
+            <button type="button" className="lib-ibtn" onClick={() => setNotice(null)} aria-label="Đóng thông báo">
+              <Icon name="x" />
+            </button>
+          </div>
         )}
+      </div>
+
+      <ConfirmDialog
+        open={deleting !== null}
+        title={{ topics: 'Xóa chủ đề?', groups: 'Xóa nhóm?', patterns: 'Xóa pattern?' }[deleting?.kind ?? 'topics']}
+        body={deleting && `“${deleting.name}” sẽ bị xóa hẳn, không khôi phục được.${deleting.kind === 'groups' ? groupLoss(lib, deleting.id) : ''}`}
+        confirmLabel="Xóa hẳn"
+        danger
+        onConfirm={() => {
+          if (deleting) run(dropRow(deleting.kind, deleting.id), `Đã xóa “${deleting.name}”.`)
+          setDeleting(null)
+        }}
+        onCancel={cancelDelete}
+      />
     </div>
+  )
+}
+
+/** Xóa một nhóm tự thêm thì pattern bên trong ra sao */
+function groupLoss(lib: Library, id: string): string {
+  const inside = [...lib.patterns, ...lib.hidden.patterns].filter((p) => p.group === id)
+  const own = inside.filter((p) => lib.origin(p.id) === 'own').length
+  return [
+    own ? ` ${own} pattern bạn đã thêm trong nhóm cũng bị xóa.` : '',
+    inside.length > own ? ` ${inside.length - own} pattern có sẵn trong nhóm sẽ về lại nhóm cũ.` : '',
+  ].join('')
+}
+
+// ================================================================== Chủ đề
+function Topics(a: Actions) {
+  const { lib } = a
+  return (
+    <>
+      <div className="lib-new">
+        <NameForm draftKey="new:topic" label="Chủ đề mới" placeholder="Ví dụ: Thể thao" submitLabel="Thêm chủ đề" {...topicRules(a)} />
+      </div>
+      {lib.topics.length ? (
+        <ul className="lib-card">
+          {lib.topics.map((t) => (
+            <TopicRow key={t.id} topic={t} a={a} />
+          ))}
+        </ul>
+      ) : (
+        <p className="lib-empty">Chưa có chủ đề nào. Trợ lý cần ít nhất một chủ đề để ra câu.</p>
+      )}
+      <HiddenList a={a} rows={[{ title: 'Chủ đề', items: lib.hidden.topics.map((t) => [t.id, t.name]) }]} />
+    </>
+  )
+}
+
+function topicRules({ lib, locked, save }: Actions, topic?: Topic) {
+  return {
+    locked,
+    check: (name: string) =>
+      lib.topics.some((t) => t.id !== topic?.id && same(t.name, name))
+        ? 'Chủ đề này đã có.'
+        : lib.hidden.topics.some((t) => same(t.name, name))
+          ? 'Chủ đề này đang ẩn. Hãy khôi phục ở cuối danh sách.'
+          : '',
+    onSave: (name: string) =>
+      save(putRow('topics', { id: topic?.id ?? crypto.randomUUID(), name }), topic ? `Đã lưu “${name}”.` : `Đã thêm “${name}”.`),
+  }
+}
+
+function TopicRow({ topic, a }: { topic: Topic; a: Actions }) {
+  const { editing, setEditing, opener } = useEditing(topic.id)
+  return (
+    <li className="lib-row">
+      {editing ? (
+        <NameForm draftKey={topic.id} initial={topic.name} label="Tên chủ đề" submitLabel="Lưu" onClose={() => setEditing(false)} {...topicRules(a, topic)} />
+      ) : (
+        <>
+          <div className="lib-main">
+            <b>{topic.name}</b>
+            <Origin a={a} id={topic.id} />
+          </div>
+          <RowActions a={a} kind="topics" id={topic.id} name={topic.name} opener={opener} onEdit={() => setEditing(true)} />
+        </>
+      )}
+    </li>
+  )
+}
+
+// ================================================================== Pattern
+function Patterns(a: Actions) {
+  const { lib, locked, save } = a
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState<string[]>(() => [
+    ...lib.groups.filter((g) => drafts.has(`new:${g.id}`)).map((g) => g.id),
+    ...lib.patterns.filter((p) => drafts.has(p.id)).map((p) => p.group),
+  ])
+  const { editing: adding, setEditing: setAdding, opener } = useEditing('new:group')
+
+  const q = foldQuery(query)
+  const hits = q
+    ? lib.patterns.filter((p) => {
+        const group = lib.groups.find((g) => g.id === p.group)
+        return foldQuery(`${p.pattern} ${p.meaning} ${p.example} ${group?.name}`).includes(q)
+      })
+    : lib.patterns
+  const groups = q ? lib.groups.filter((g) => hits.some((p) => p.group === g.id)) : lib.groups
+  const show = (id: string) => setOpen((o) => [...new Set([...o, id])])
+
+  return (
+    <>
+      <div className="lib-tools">
+        <label className="lib-search">
+          <Icon name="search" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Tìm pattern, nghĩa, câu mẫu"
+            aria-label="Tìm pattern, nghĩa hoặc câu mẫu"
+          />
+        </label>
+        <button ref={opener} type="button" className="btn" onClick={() => setAdding(true)} disabled={locked || adding}>
+          <Icon name="plus" /> Thêm nhóm
+        </button>
+      </div>
+      {adding && (
+        <div className="lib-new">
+          <NameForm
+            draftKey="new:group"
+            label="Tên nhóm mới"
+            placeholder="Ví dụ: Nêu số liệu"
+            submitLabel="Thêm nhóm"
+            locked={locked}
+            check={groupCheck(lib)}
+            onSave={async (name) => {
+              const id = crypto.randomUUID()
+              await save(putRow('groups', { id, name }), `Đã thêm nhóm “${name}”. Nhóm nằm ở cuối danh sách.`)
+              show(id)
+            }}
+            onClose={() => setAdding(false)}
+          />
+        </div>
+      )}
+      {q !== '' && (
+        <p className="lib-count" role="status">
+          {hits.length ? `Tìm thấy ${hits.length} pattern.` : `Không có pattern nào khớp “${query.trim()}”.`}
+        </p>
+      )}
+      {!lib.groups.length && <p className="lib-empty">Chưa có nhóm nào. Bấm “Thêm nhóm” để bắt đầu.</p>}
+      {groups.map((g) => (
+        <GroupCard
+          key={g.id}
+          group={g}
+          items={hits.filter((p) => p.group === g.id)}
+          open={q !== '' || open.includes(g.id)}
+          fixedOpen={q !== ''}
+          onToggle={() => setOpen((o) => (o.includes(g.id) ? o.filter((x) => x !== g.id) : [...o, g.id]))}
+          onMoved={show}
+          a={a}
+        />
+      ))}
+      <HiddenList
+        a={a}
+        rows={[
+          { title: 'Nhóm', items: lib.hidden.groups.map((g) => [g.id, g.name]) },
+          { title: 'Pattern', items: lib.hidden.patterns.map((p) => [p.id, p.pattern]) },
+        ]}
+      />
+    </>
+  )
+}
+
+const groupCheck = (lib: Library, id?: string) => (name: string) =>
+  lib.groups.some((g) => g.id !== id && same(g.name, name))
+    ? 'Nhóm này đã có.'
+    : lib.hidden.groups.some((g) => same(g.name, name))
+      ? 'Nhóm này đang ẩn. Hãy khôi phục ở cuối danh sách.'
+      : ''
+
+function GroupCard({
+  group, items, open, fixedOpen, onToggle, onMoved, a,
+}: {
+  group: Group
+  items: Pattern[]
+  open: boolean
+  fixedOpen: boolean // đang tìm: luôn mở
+  onToggle: () => void
+  onMoved: (group: string) => void
+  a: Actions
+}) {
+  const { editing, setEditing, opener } = useEditing(group.id)
+  const add = useEditing(`new:${group.id}`)
+  const bodyId = useId()
+  return (
+    <section className="lib-card">
+      <div className="lib-row lib-group">
+        {editing ? (
+          <NameForm
+            draftKey={group.id}
+            initial={group.name}
+            label="Tên nhóm"
+            submitLabel="Lưu"
+            locked={a.locked}
+            check={groupCheck(a.lib, group.id)}
+            onSave={(name) => a.save(putRow('groups', { id: group.id, name }), `Đã lưu “${name}”.`)}
+            onClose={() => setEditing(false)}
+          />
+        ) : (
+          <>
+            <button type="button" className="lib-toggle" onClick={onToggle} aria-expanded={open} aria-controls={bodyId} disabled={fixedOpen}>
+              <Icon name={open ? 'down' : 'right'} />
+              <b>{group.name}</b>
+              <span>{items.length} pattern</span>
+              <Origin a={a} id={group.id} />
+            </button>
+            <RowActions a={a} kind="groups" id={group.id} name={group.name} opener={opener} onEdit={() => setEditing(true)} />
+          </>
+        )}
+      </div>
+      {open && (
+        <div id={bodyId}>
+          {items.length > 0 ? (
+            <ul>
+              {items.map((p) => (
+                <PatternRow key={p.id} row={p} a={a} onMoved={onMoved} />
+              ))}
+            </ul>
+          ) : (
+            <p className="lib-empty">Nhóm này chưa có pattern nào.</p>
+          )}
+          <div className="lib-row">
+            {add.editing ? (
+              <PatternForm
+                draftKey={`new:${group.id}`}
+                initial={{ group: group.id, level: 'basic', pattern: '', meaning: '', example: '' }}
+                submitLabel="Thêm pattern"
+                a={a}
+                onSaved={onMoved}
+                onClose={() => add.setEditing(false)}
+              />
+            ) : (
+              <button ref={add.opener} type="button" className="btn small" onClick={() => add.setEditing(true)} disabled={a.locked}>
+                <Icon name="plus" /> Thêm pattern vào nhóm này
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function PatternRow({ row, a, onMoved }: { row: Pattern; a: Actions; onMoved: (group: string) => void }) {
+  const { editing, setEditing, opener } = useEditing(row.id)
+  const { id, ...fields } = row
+  return (
+    <li className="lib-row">
+      {editing ? (
+        <PatternForm draftKey={id} id={id} initial={fields} submitLabel="Lưu" a={a} onSaved={onMoved} onClose={() => setEditing(false)} />
+      ) : (
+        <>
+          <div className="lib-main">
+            <b>{row.pattern}</b>
+            <span className="lib-tag">{levelLabel(row.level)}</span>
+            <Origin a={a} id={id} />
+            <p>{row.meaning}</p>
+            <p lang="en">{row.example}</p>
+          </div>
+          <RowActions a={a} kind="patterns" id={id} name={row.pattern} opener={opener} onEdit={() => setEditing(true)} />
+        </>
+      )}
+    </li>
+  )
+}
+
+// ================================================================== Ô nhập
+function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
+  return (
+    <label className="lib-field">
+      <span>{label}</span>
+      {children}
+      {error && (
+        <em role="alert">
+          <Icon name="alert" /> {error}
+        </em>
+      )}
+    </label>
+  )
+}
+
+/** Một ô tên: chủ đề hoặc nhóm. Không có onClose thì ô luôn mở, lưu xong để trống cho lần sau. */
+function NameForm({
+  draftKey, initial = '', label, placeholder, submitLabel, locked, check, onSave, onClose,
+}: {
+  draftKey: string
+  initial?: string
+  label: string
+  placeholder?: string
+  submitLabel: string
+  locked: boolean
+  check: (name: string) => string
+  onSave: (name: string) => Promise<void>
+  onClose?: () => void
+}) {
+  const [name, setName, forget] = useDraft(draftKey, initial)
+  const [error, setError] = useState('')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (locked) return
+    const value = tidy(name)
+    const problem = value ? check(value) : 'Hãy nhập tên.'
+    setError(problem)
+    if (problem) return
+    try {
+      await onSave(value)
+      setName('')
+      forget()
+      onClose?.()
+    } catch (err) {
+      setError(saveError(err))
+    }
+  }
+  return (
+    <form className="lib-form is-name" onSubmit={(e) => void submit(e)}>
+      <Field label={label} error={error}>
+        <input
+          autoFocus={onClose !== undefined}
+          value={name}
+          maxLength={60}
+          placeholder={placeholder}
+          aria-invalid={error !== ''}
+          onChange={(e) => {
+            setName(e.target.value)
+            setError('')
+          }}
+        />
+      </Field>
+      <FormButtons locked={locked} submitLabel={submitLabel} onCancel={onClose && (() => (forget(), onClose()))} />
+    </form>
+  )
+}
+
+type PatternFields = Omit<Pattern, 'id'>
+
+function PatternForm({
+  draftKey, id, initial, submitLabel, a, onSaved, onClose,
+}: {
+  draftKey: string
+  id?: string // có id là đang sửa
+  initial: PatternFields
+  submitLabel: string
+  a: Actions
+  onSaved: (group: string) => void
+  onClose: () => void
+}) {
+  const { lib, locked, save } = a
+  const [v, setV, forget] = useDraft(draftKey, initial)
+  const [errors, setErrors] = useState<Partial<Record<keyof PatternFields | 'save', string>>>({})
+  const change = (patch: Partial<PatternFields>) => {
+    setV({ ...v, ...patch })
+    setErrors({})
+  }
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (locked) return
+    const row = { ...v, pattern: tidy(v.pattern), meaning: tidy(v.meaning), example: tidy(v.example) }
+    const twin = [...lib.patterns, ...lib.hidden.patterns].find((p) => p.id !== id && same(p.pattern, row.pattern))
+    const groupName = lib.groups.find((g) => g.id === twin?.group)?.name
+    const found: typeof errors = {
+      pattern: !row.pattern
+        ? 'Hãy nhập công thức.'
+        : twin && (lib.patterns.includes(twin) ? `Pattern này đã có trong nhóm “${groupName}”.` : 'Pattern này đang ẩn. Hãy khôi phục ở cuối trang.'),
+      meaning: row.meaning ? undefined : 'Hãy nhập nghĩa tiếng Việt.',
+      example: row.example ? undefined : 'Hãy nhập một câu mẫu, Trợ lý dựa vào đó để ra câu.',
+    }
+    setErrors(found)
+    if (Object.values(found).some(Boolean)) return
+    try {
+      await save(putRow('patterns', { id: id ?? crypto.randomUUID(), ...row }), id ? `Đã lưu “${row.pattern}”.` : `Đã thêm “${row.pattern}”.`)
+      forget()
+      onSaved(row.group)
+      onClose()
+    } catch (err) {
+      setErrors({ save: saveError(err) })
+    }
+  }
+  const text = (key: 'pattern' | 'meaning' | 'example', label: string, placeholder: string, max: number) => (
+    <Field label={label} error={errors[key]}>
+      <input
+        autoFocus={key === 'pattern'}
+        value={v[key]}
+        maxLength={max}
+        placeholder={placeholder}
+        lang={key === 'meaning' ? 'vi' : 'en'}
+        aria-invalid={Boolean(errors[key])}
+        onChange={(e) => change({ [key]: e.target.value })}
+      />
+    </Field>
+  )
+  return (
+    <form className="lib-form" onSubmit={(e) => void submit(e)}>
+      {text('pattern', 'Công thức', 'Ví dụ: be likely to do sth', 120)}
+      {text('meaning', 'Nghĩa tiếng Việt', 'Ví dụ: có khả năng làm gì', 150)}
+      {text('example', 'Câu mẫu tiếng Anh', 'Ví dụ: Young people are likely to move to cities.', 300)}
+      <div className="lib-pair">
+        <Field label="Nhóm">
+          <select value={v.group} onChange={(e) => change({ group: e.target.value })}>
+            {lib.groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Mức độ">
+          <select value={v.level} onChange={(e) => change({ level: e.target.value as PatternLevel })}>
+            {LEVELS.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      {errors.save && (
+        <p className="lib-formerror" role="alert">
+          <Icon name="alert" /> {errors.save}
+        </p>
+      )}
+      <FormButtons locked={locked} submitLabel={submitLabel} onCancel={() => (forget(), onClose())} />
+    </form>
+  )
+}
+
+function FormButtons({ locked, submitLabel, onCancel }: { locked: boolean; submitLabel: string; onCancel?: () => void }) {
+  return (
+    <div className="lib-formbtns">
+      <button type="submit" className="btn primary" disabled={locked}>
+        {submitLabel}
+      </button>
+      {onCancel && (
+        <button type="button" className="btn" onClick={onCancel}>
+          Hủy
+        </button>
+      )}
+    </div>
+  )
+}
+
+// ================================================================== Mảnh dùng chung
+function Origin({ a, id }: { a: Actions; id: string }) {
+  const from = a.lib.origin(id)
+  return from === 'base' ? null : <span className="lib-tag is-own">{from === 'own' ? 'Tự thêm' : 'Đã sửa'}</span>
+}
+
+function RowActions({
+  a, kind, id, name, opener, onEdit,
+}: {
+  a: Actions
+  kind: Kind
+  id: string
+  name: string
+  opener: React.RefObject<HTMLButtonElement>
+  onEdit: () => void
+}) {
+  const from = a.lib.origin(id)
+  const removeLabel = from === 'own' ? `Xóa “${name}”` : `Ẩn “${name}”`
+  return (
+    <div className="lib-actions">
+      {from === 'changed' && (
+        <button type="button" className="btn small" onClick={() => a.run(dropRow(kind, id), 'Đã về bản gốc.')} disabled={a.locked}>
+          Về bản gốc
+        </button>
+      )}
+      <button ref={opener} type="button" className="lib-ibtn" onClick={onEdit} disabled={a.locked} aria-label={`Sửa “${name}”`} title="Sửa">
+        <Icon name="pencil" />
+      </button>
+      <button
+        type="button"
+        className="lib-ibtn is-remove"
+        onClick={() => a.remove(kind, id, name)}
+        disabled={a.locked}
+        aria-label={removeLabel}
+        title={from === 'own' ? 'Xóa' : 'Ẩn, khôi phục được'}
+      >
+        <Icon name={from === 'own' ? 'trash' : 'x'} />
+      </button>
+    </div>
+  )
+}
+
+function HiddenList({ a, rows }: { a: Actions; rows: { title: string; items: string[][] }[] }) {
+  const count = rows.reduce((n, r) => n + r.items.length, 0)
+  if (!count) return null
+  return (
+    <details className="lib-card lib-hidden">
+      <summary>
+        Đã ẩn <span>{count}</span>
+      </summary>
+      <ul>
+        {rows.flatMap((r) =>
+          r.items.map(([id, name]) => (
+            <li key={id} className="lib-row">
+              <div className="lib-main">
+                <b>{name}</b>
+                {rows.length > 1 && <span className="lib-tag">{r.title}</span>}
+              </div>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => a.run(setHidden(id, false), `Đã khôi phục “${name}”.`)}
+                disabled={a.locked}
+                aria-label={`Khôi phục “${name}”`}
+              >
+                Khôi phục
+              </button>
+            </li>
+          )),
+        )}
+      </ul>
+    </details>
   )
 }

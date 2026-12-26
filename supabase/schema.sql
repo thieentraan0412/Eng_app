@@ -29,6 +29,7 @@ create table if not exists public.cards (
   example      text,
   collocation  text,                             -- cụm từ hay đi kèm (vd: "make a decision")
   pattern      text,                             -- mẫu câu/ngữ pháp (vd: "interested in + N")
+  synonyms     text,                             -- từ đồng nghĩa, mỗi dòng một từ (vd: "glad: vui")
   pos          text,                             -- từ loại: n / v / adj / adv…
   audio_url    text,
   srs_interval integer not null default 0,       -- số ngày tới lần ôn kế
@@ -44,6 +45,7 @@ create table if not exists public.cards (
 alter table public.cards add column if not exists collocation text;
 alter table public.cards add column if not exists pattern     text;
 alter table public.cards add column if not exists pos         text;
+alter table public.cards add column if not exists synonyms    text;
 
 -- ---------- 3. REVIEW_LOGS (lịch sử ôn) ----------
 create table if not exists public.review_logs (
@@ -129,7 +131,9 @@ create table if not exists public.settings (
   translation_provider text not null default 'offline',
   -- Chép câu › Tự động hiển thị câu chép: bộ đang dùng + câu hiện gần nhất
   -- {"folderId", "lastId", "at"}. DB đã có sẵn thì chạy supabase/sentence_reminder_place.sql.
-  sentence_reminder    jsonb
+  sentence_reminder    jsonb,
+  -- Tài liệu › chủ đề và pattern đã thêm, sửa, ẩn. DB đã có sẵn thì chạy supabase/practice_library.sql.
+  practice_library     jsonb
 );
 
 -- ---------- 10. SENTENCE_FOLDERS (thư mục "Chép câu") ----------

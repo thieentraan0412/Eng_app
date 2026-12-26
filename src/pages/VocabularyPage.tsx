@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import '../styles/vocabulary.css'
 import { CloudApi, type Deck, type Card, type DeckStat } from '../services/cloud/CloudApiClient'
-import { errReason } from '../services/cloud/cloudError'
+import { errReason, isMissingSchema } from '../services/cloud/cloudError'
 import Icon from '../components/Icon'
 import MovePhrasesModal, { type MoveResult } from '../components/MovePhrasesModal'
 import { speak } from '../services/tts'
@@ -494,6 +494,7 @@ function CardEditor({
   const [meaning, setMeaning] = useState(card.meaning ?? '')
   const [colloc, setColloc] = useState(clean(card.collocation))
   const [pattern, setPattern] = useState(clean(card.pattern))
+  const [synonyms, setSynonyms] = useState(card.synonyms ?? '')
   const [example, setExample] = useState(card.example ?? '')
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -518,11 +519,17 @@ function CardEditor({
         // Giữ quy ước sẵn có: trống -> ',' (đánh dấu "không có")
         collocation: norm(colloc) || ',',
         pattern: norm(pattern) || ',',
+        // Không đụng tới thì không gửi: DB chưa thêm cột này vẫn sửa được các ô khác
+        synonyms: norm(synonyms) === (card.synonyms ?? '') ? undefined : norm(synonyms),
         example: norm(example) || undefined,
       })
       onSave(updated)
     } catch (e) {
-      setErr((e as Error).message)
+      setErr(
+        isMissingSchema(e, 'synonyms')
+          ? 'Database chưa có chỗ lưu từ đồng nghĩa. Chạy file supabase/add_card_synonyms.sql trong Supabase → SQL Editor rồi bấm lưu lại.'
+          : (e as Error).message,
+      )
       setSaving(false)
     }
   }
@@ -580,6 +587,18 @@ function CardEditor({
               value={meaning}
               onChange={(e) => setMeaning(e.target.value)}
               placeholder="Nhiều nghĩa cách nhau bằng dấu ;"
+            />
+          </label>
+
+          <label className="m-field">
+            <span className="m-label">
+              Đồng nghĩa <small>· mỗi dòng một từ</small>
+            </span>
+            <textarea
+              rows={3}
+              value={synonyms}
+              onChange={(e) => setSynonyms(e.target.value)}
+              placeholder={'glad: vui\ncheerful: vui vẻ'}
             />
           </label>
 
@@ -1266,10 +1285,11 @@ function DeckDetail({
       ) : (
         <section className="vocab-word-grid">
           {visibleCards.map((card) => {
+            const syns = (card.synonyms ?? '').split('\n').filter(Boolean)
             const cols = (card.collocation ?? '') !== ',' ? (card.collocation ?? '').split('\n').filter(Boolean) : []
             const pats = (card.pattern ?? '') !== ',' ? (card.pattern ?? '').split('\n').filter(Boolean) : []
             const exs = (card.example ?? '').split('\n').filter(Boolean)
-            const simple = !cols.length && !pats.length && !exs.length
+            const simple = !syns.length && !cols.length && !pats.length && !exs.length
             return (
               <article
                 key={card.id}
@@ -1304,6 +1324,19 @@ function DeckDetail({
                 </div>
 
                 {card.meaning && <p className="vocab-word-vi">{card.meaning}</p>}
+
+                {syns.length > 0 && (
+                  <div className="vocab-meta-row">
+                    <span className="vocab-meta-key">Đồng nghĩa</span>
+                    <span className="vocab-meta-vals">
+                      {syns.map((v, i) => (
+                        <span className="vocab-tok" key={i} title={v}>
+                          {v}
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                )}
 
                 {cols.length > 0 && (
                   <div className="vocab-meta-row">

@@ -8,14 +8,15 @@
 // Nhật ký không bao giờ ghi nội dung chat.
 import type { ChatDb, MessageData, MessageRow } from './db.ts'
 import {
-  cleanSentence, newSentencePrompt, parsePractice, parseReview, type PracticeReply, type PracticeRequest,
-  reviewInput, reviewPrompt, reviewText, usedSentences,
+  buildReply, MAX_TASKS, newSentencePrompt, parsePart, parsePractice, type Part, type Past, pastOf, type PracticeRequest,
+  reviewInput, reviewPrompt, reviewSchema, reviewText, splitPractice, taskText, usedSentences,
 } from './practice.ts'
 import { SYSTEM_PROMPT } from './prompt.ts'
-import { type ChatTurn, forGrading, NO_QUOTA, type Provider, ProviderError, streamChat, type Timeouts } from './provider.ts'
+import { type ChatTurn, forGrading, forSentences, NO_QUOTA, type Provider, ProviderError, streamChat, type Timeouts } from './provider.ts'
 import { parseVocab, visibleText, withVocab } from './vocab.ts'
 
 export const MAX_MESSAGE = 2000
+const MAX_SUBMIT = MAX_TASKS * 900 // tin nộp bài gồm mọi câu trả lời
 const HISTORY = 10
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -61,9 +62,9 @@ export async function handleChat(req: Request, deps: Deps): Promise<Response> {
     const { threadId, messageId } = body ?? {}
     const message = typeof body?.message === 'string' ? body.message.trim() : ''
     if (!UUID.test(threadId) || !UUID.test(messageId) || !message) return fail(400, 'bad_request')
-    if (message.length > MAX_MESSAGE) return fail(413, 'too_long')
     const asked = body.practice == null ? undefined : parsePractice(body.practice)
     if (asked === null) return fail(400, 'bad_request')
+    if (message.length > (asked ? MAX_SUBMIT : MAX_MESSAGE)) return fail(413, 'too_long')
     if (!deps.providers.length) return fail(500, 'server')
 
     const title = [...message.replace(/\s+/g, ' ')].slice(0, 60).join('')
@@ -81,13 +82,12 @@ export async function handleChat(req: Request, deps: Deps): Promise<Response> {
     for (const r of after) await deps.db.deleteMessage(r.id, userId) // câu bị Dừng, trả lời lại
 
     // Lấy từ tin đã lưu, để "Thử lại" luôn ra đúng bài cũ. Luyện viết không cần lịch sử chat.
-    const practice = rows[at].data?.practice
-    if (practice?.kind === 'new' || practice?.kind === 'submit') {
+    // Đọc lại qua parsePractice vì tin do bản cũ lưu có dạng khác.
+    const practice = parsePractice(rows[at].data?.practice)
+    if (practice) {
       const used = usedSentences(rows.map((r) => (r.role === 'assistant' ? r.data?.practice : undefined)))
-      const turns: ChatTurn[] = practice.kind === 'new'
-        ? [{ role: 'system', content: newSentencePrompt(practice, used) }, { role: 'user', content: 'Cho tôi câu tiếng Việt.' }]
-        : [{ role: 'system', content: reviewPrompt(practice, used) }, { role: 'user', content: reviewInput(practice.answers) }]
-      return sse(headers, deps, (send, signal) => answer(turns, threadId, userId, deps, send, signal, practice))
+      const past = pastOf(used, practice.kind === 'new' ? practice.seeds : practice.next)
+      return sse(headers, deps, (send, signal) => answerPractice(practice, past, threadId, userId, deps, send, signal))
     }
 
     const turns: ChatTurn[] = [
@@ -140,6 +140,60 @@ function sse(
   })
 }
 
+/** Gọi AI một lần, luôn ghi nhật ký và hạn mức. parse trả null nghĩa là câu trả lời không dùng được. */
+async function callAi<T>(
+  p: Provider,
+  turns: ChatTurn[],
+  deps: Deps,
+  signal: AbortSignal,
+  opts: {
+    onText?: (full: string) => void
+    practice?: { kind: PracticeRequest['kind']; parse: (full: string, finish: string) => T | null; bad: string }
+  },
+) {
+  const started = Date.now()
+  let full = ''
+  let firstMs: number | null = null
+  let finish: string | null = null
+  let tokens: number | null = null
+  let error: string | null = null
+  let value: T | null = null
+  let quota = NO_QUOTA
+  try {
+    const result = await streamChat(p, turns, (text) => {
+      firstMs ??= Date.now() - started
+      full += text
+      opts.onText?.(full)
+    }, { fetch: deps.fetch, signal, timeouts: deps.timeouts, onQuota: (q) => { quota = q } })
+    finish = result.finish
+    tokens = result.tokens
+    if (!finish) error = 'interrupted'
+    else if (!visibleText(full, true).trim()) error = 'empty'
+    else if (opts.practice) {
+      value = opts.practice.parse(full, finish)
+      if (value === null) error = opts.practice.bad
+    }
+  } catch (e) {
+    error = e instanceof ProviderError ? e.code : 'unknown'
+  }
+  // Ngắt kết nối đúng lúc AI vừa nói xong thì vẫn lưu trọn câu trả lời
+  if (signal.aborted && error) error = 'cancelled'
+  const vocab = parseVocab(full)
+  deps.log({
+    event: 'answer', provider: p.name, model: p.model, error, finish, tokens,
+    firstMs, totalMs: Date.now() - started, vocab: vocab.status,
+    ...(opts.practice ? { practice: opts.practice.kind } : {}),
+  })
+  // Ghi ngầm: chưa chạy SQL hay database lỗi thì vẫn phải trả lời bình thường
+  deps.waitUntil(deps.db.saveAiCall({
+    provider: p.name, model: p.model, error, tokens,
+    day_limit: quota.dayLimit, day_left: quota.dayLeft,
+    retry_at: quota.retryAfter === null ? null : new Date(Date.now() + quota.retryAfter * 1000).toISOString(),
+  }).catch((e) => deps.log({ event: 'usage_failed', reason: e instanceof Error ? e.message : 'unknown' })))
+  return { full, finish, error, value, vocab: vocab.items }
+}
+
+/** Tin nhắn thường: chữ chạy dần */
 async function answer(
   turns: ChatTurn[],
   threadId: string,
@@ -147,66 +201,19 @@ async function answer(
   deps: Deps,
   send: (e: Event) => void,
   signal: AbortSignal,
-  practice?: PracticeRequest,
 ): Promise<void> {
-  // Bài chấm là JSON: dài hơn tin thường, và chỉ hiện khi đã đủ. Nhờ vậy AI cuối cùng
-  // có đứt giữa chừng, quá tải hay trả sai khuôn thì gọi lại được mà không lộ gì ra màn hình.
-  const grading = practice?.kind === 'submit'
-  const last = deps.providers[deps.providers.length - 1]
-  const order = grading ? [...deps.providers, last, last] : deps.providers
-  for (const [i, p] of order.entries()) {
-    if (i >= deps.providers.length) await new Promise((r) => setTimeout(r, deps.retryDelay))
+  for (const p of deps.providers) {
     if (signal.aborted) return
-    const started = Date.now()
-    let full = ''
     let sent = 0
-    let firstMs: number | null = null
-    let finish: string | null = null
-    let tokens: number | null = null
-    let error: string | null = null
-    let reply: PracticeReply | null = null
-    let quota = NO_QUOTA
-    const provider = grading ? forGrading(p) : p
-    try {
-      const result = await streamChat(provider, turns, (text) => {
-        firstMs ??= Date.now() - started
-        full += text
-        if (grading) return
-        const visible = visibleText(full, false)
+    const { full, finish, error, vocab } = await callAi(p, turns, deps, signal, {
+      onText: (text) => {
+        const visible = visibleText(text, false)
         if (visible.length > sent) {
           send({ type: 'delta', text: visible.slice(sent) })
           sent = visible.length
         }
-      }, { fetch: deps.fetch, signal, timeouts: deps.timeouts, onQuota: (q) => { quota = q } })
-      finish = result.finish
-      tokens = result.tokens
-      if (!finish) error = 'interrupted'
-      else if (!visibleText(full, true).trim()) error = 'empty'
-      else if (practice?.kind === 'submit') {
-        reply = parseReview(full, practice)
-        if (!reply) error = 'bad_json'
-      } else if (practice) {
-        const { kind: _, ...seed } = practice
-        reply = { kind: 'task', tasks: [{ ...seed, vi: cleanSentence(full) }] }
-      }
-    } catch (e) {
-      error = e instanceof ProviderError ? e.code : 'unknown'
-    }
-    // Ngắt kết nối đúng lúc AI vừa nói xong thì vẫn lưu trọn câu trả lời
-    if (signal.aborted && error) error = 'cancelled'
-    const vocab = parseVocab(full)
-    deps.log({
-      event: 'answer', provider: p.name, model: p.model, error, finish, tokens,
-      firstMs, totalMs: Date.now() - started, vocab: vocab.status,
-      ...(practice ? { practice: practice.kind } : {}),
+      },
     })
-    // Ghi ngầm: chưa chạy SQL hay database lỗi thì vẫn phải trả lời bình thường
-    deps.waitUntil(deps.db.saveAiCall({
-      provider: p.name, model: p.model, error, tokens,
-      day_limit: quota.dayLimit, day_left: quota.dayLeft,
-      retry_at: quota.retryAfter === null ? null : new Date(Date.now() + quota.retryAfter * 1000).toISOString(),
-    }).catch((e) => deps.log({ event: 'usage_failed', reason: e instanceof Error ? e.message : 'unknown' })))
-
     if (error === 'cancelled') {
       // Giữ phần đã hiện để lịch sử khớp với những gì người dùng thấy
       const partial = full.slice(0, sent).trim()
@@ -215,14 +222,9 @@ async function answer(
     }
     if (!error) {
       const data: MessageData = {}
-      if (vocab.items.length) data.vocab = vocab.items
+      if (vocab.length) data.vocab = vocab
       if (finish === 'length') data.cut = true
-      let content = visibleText(full, true).trim()
-      if (reply) {
-        data.practice = reply
-        content = reply.kind === 'review' ? reviewText(reply) : reply.tasks[0].vi
-      }
-      const message = await deps.db.saveAnswer(threadId, userId, content, data)
+      const message = await deps.db.saveAnswer(threadId, userId, visibleText(full, true).trim(), data)
       send({ type: 'done', message })
       return
     }
@@ -230,4 +232,52 @@ async function answer(
     if (sent > 0) return send({ type: 'error', error: 'interrupted' })
   }
   send({ type: 'error', error: 'busy' })
+}
+
+/**
+ * Luyện viết: chỉ hiện khi đã đủ mọi câu. Nhờ vậy AI có đứt giữa chừng, quá tải hay trả sai khuôn
+ * thì gọi lại được mà không lộ gì ra màn hình. Bài dài chia thành nhiều lượt gọi chạy song song.
+ */
+async function answerPractice(
+  practice: PracticeRequest,
+  past: Past,
+  threadId: string,
+  userId: string,
+  deps: Deps,
+  send: (e: Event) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const parts = await Promise.all(splitPractice(practice).map((job) => runJob(job, past, deps, signal)))
+  if (parts.includes(null)) return send({ type: 'error', error: 'busy' })
+  const reply = buildReply(practice, parts as Part[])
+  const content = reply.kind === 'review' ? reviewText(reply) : taskText(reply.tasks)
+  const message = await deps.db.saveAnswer(threadId, userId, content, { practice: reply })
+  send({ type: 'done', message })
+}
+
+/** null = mọi AI đều lỗi, hoặc người dùng bấm Dừng */
+async function runJob(job: PracticeRequest, past: Past, deps: Deps, signal: AbortSignal): Promise<Part | null> {
+  const grading = job.kind === 'submit'
+  const count = grading ? job.answers.length : job.seeds.length
+  const turns: ChatTurn[] = grading
+    ? [{ role: 'system', content: reviewPrompt(job, past) }, { role: 'user', content: reviewInput(job.answers) }]
+    : [{ role: 'system', content: newSentencePrompt(job.seeds, past) }, { role: 'user', content: 'Cho tôi câu tiếng Việt.' }]
+  const last = deps.providers[deps.providers.length - 1]
+  // Chấm từ 3 câu: Groq (8.000 token/phút) hay bị cắt giữa chừng, nên để Gemini chấm trước
+  const first = grading && count > 2 ? [...deps.providers].reverse() : deps.providers
+  for (const [i, p] of [...first, last, last].entries()) {
+    const again = i - deps.providers.length + 1 // lần gọi lại thứ mấy, càng về sau nghỉ càng lâu
+    if (again > 0) await new Promise((r) => setTimeout(r, deps.retryDelay * again))
+    if (signal.aborted) return null
+    const { value } = await callAi(grading ? forGrading(p, count, reviewSchema(job)) : forSentences(p, count), turns, deps, signal, {
+      practice: {
+        kind: job.kind,
+        // Đề bị cắt vì quá dài: câu cuối có thể dở dang. Bài chấm bị cắt thì JSON đã hỏng sẵn.
+        parse: (full, finish) => (!grading && finish === 'length' ? null : parsePart(full, job)),
+        bad: grading ? 'bad_json' : 'missing_sentence',
+      },
+    })
+    if (value) return value
+  }
+  return null
 }

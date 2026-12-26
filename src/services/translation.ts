@@ -168,6 +168,32 @@ export async function translateAsVerbAndNoun(
   return verb && noun ? { verb: verb.replace(/^để /i, ''), noun } : null
 }
 
+// Dịch các từ đồng nghĩa của `base` trong MỘT lượt hỏi. Mỗi dòng đặt từ gốc đứng trước để
+// Google hiểu đúng nét nghĩa: "happy, content" ra "hài lòng", còn "content" đứng một mình ra
+// "nội dung". Trả null nếu không gọi được; từ nào không tách ra được nghĩa thì là undefined.
+export async function translateAlongside(
+  base: string,
+  items: { word: string; pos: string }[],
+): Promise<(string | undefined)[] | null> {
+  // Từ gốc là dạng đã chia thì "to abandoned, to leave" sai ngữ pháp, Google dễ hiểu lạc.
+  // Bất quy tắc: dùng nguyên mẫu (went -> go); đuôi -ed/-ing: mượn một động từ đồng nghĩa khác.
+  const stem = base.replace(/(?:ed|ing)$/, '')
+  const inflected = stem !== base && stem.length >= 3 && /[aeiouy]/.test(stem) // không tính "bring"
+  const verbs = items.filter((x) => x.pos === 'v').map((x) => x.word)
+  const verbBeside = (word: string) =>
+    IRREGULAR[base] ?? ((inflected && verbs.find((v) => v !== word)) || base)
+  const line = ({ word, pos }: { word: string; pos: string }) =>
+    pos === 'v' ? `to ${verbBeside(word)}, to ${word}` : pos === 'n' ? `the ${base}, the ${word}` : `${base}, ${word}`
+  const { text } = await googleTranslateRaw(items.map(line).join('\n'))
+  const lines = (text ?? '').split('\n')
+  if (lines.length !== items.length) return null
+  return lines.map((translated, i) => {
+    const comma = translated.lastIndexOf(',')
+    const vi = translated.slice(comma + 1).trim().replace(/^để /i, '').replace(/[.;]+$/, '').toLowerCase()
+    return comma > 0 && vi && !vi.includes(items[i].word) ? vi : undefined
+  })
+}
+
 // Trả null nếu lỗi/không dịch được (kể cả khi API trả lại đúng từ gốc tiếng Anh).
 // Nơi gọi hàm này cần MỘT NGHĨA để lưu vào từ vựng/câu, nên bản giữ nguyên văn
 // (unchanged) cũng coi như không có nghĩa.
@@ -290,14 +316,53 @@ async function lookupSenses(word: string): Promise<OnlineSense[]> {
   return senses
 }
 
+// Một lượt hỏi lấy cả bảng nghĩa (dt=bd) lẫn các nhóm từ đồng nghĩa (dt=ss), giữ lại cho
+// hai nơi cùng dùng. null = không gọi được.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const googleDictCache = new Map<string, Promise<any[] | null>>()
+
+function googleDictionary(word: string) {
+  let request = googleDictCache.get(word)
+  if (!request) {
+    request = fetchWithTimeout(
+      'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&dt=bd&dt=ss&q=' +
+        encodeURIComponent(word),
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null)
+      .then((data) => {
+        if (!Array.isArray(data)) googleDictCache.delete(word)
+        return Array.isArray(data) ? data : null
+      })
+    googleDictCache.set(word, request)
+    if (googleDictCache.size > SENSES_CACHE_MAX) {
+      const oldest = googleDictCache.keys().next().value
+      if (oldest !== undefined) googleDictCache.delete(oldest)
+    }
+  }
+  return request
+}
+
+// Từ đồng nghĩa Google liệt kê, theo từ loại, giữ thứ tự. Bỏ các nhóm Google gắn nhãn cổ,
+// hiếm, văn chương, suồng sã. null = không gọi được.
+export async function googleSynonyms(word: string): Promise<{ word: string; pos: string }[] | null> {
+  const data = await googleDictionary(word)
+  if (!data) return null
+  const out: { word: string; pos: string }[] = []
+  // data[11] = [[từ loại, [[[từ, từ, …], mã, [nhãn]?], …], …], …]
+  for (const block of Array.isArray(data[11]) ? data[11] : []) {
+    if (typeof block?.[0] !== 'string' || !Array.isArray(block[1])) continue
+    for (const set of block[1])
+      if (Array.isArray(set?.[0]) && !set[2])
+        for (const w of set[0]) if (typeof w === 'string') out.push({ word: w, pos: shortPos(block[0]) })
+  }
+  return out
+}
+
 async function fetchSensesRaw(word: string): Promise<OnlineSense[]> {
   try {
-    const url =
-      'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&dt=bd&q=' +
-      encodeURIComponent(word)
-    const res = await fetchWithTimeout(url)
-    if (!res.ok) return []
-    const data = await res.json()
+    const data = await googleDictionary(word)
+    if (!data) return []
 
     const senses: OnlineSense[] = []
     const seen = new Set<string>()

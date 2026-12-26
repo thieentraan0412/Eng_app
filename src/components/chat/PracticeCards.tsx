@@ -1,4 +1,6 @@
-import { Fragment, useId, useRef, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useId, useRef, useState, type ReactNode } from 'react'
+import VocabCards, { type SaveProps } from './VocabCards'
+import { listNos } from '../../services/chatPractice'
 import type { PracticeResult, PracticeReview, PracticeTask } from '../../services/cloud/chatCloud'
 
 const tone = (r: PracticeResult) => (r.passed ? 'is-ok' : r.score >= 5 ? 'is-warn' : 'is-bad')
@@ -185,22 +187,25 @@ function PracticeReviewCard({
 }
 
 function nextLine(tasks: PracticeTask[], open: boolean): string {
-  const redo = tasks.filter((t) => t.redo).map((t) => t.no)
-  const fresh = tasks.find((t) => !t.redo)
+  const redo = tasks.filter((t) => t.redo)
+  const fresh = tasks.filter((t) => !t.redo)
   const where = open ? ' (ở phần chấm bên trên)' : ''
-  if (!redo.length) return `Bạn đã đạt. Làm tiếp câu ${fresh?.no ?? ''}.`
-  if (!fresh) return `Câu ${redo.join(' và câu ')} chưa đạt. Viết lại hai câu này trước${where}, rồi mới sang câu mới.`
-  return `Câu ${redo[0]} chưa đạt: viết lại câu ${redo[0]}${where} và làm thêm câu ${fresh.no}.`
+  if (!redo.length) return `Bạn đã đạt. Làm tiếp câu ${listNos(fresh)}.`
+  if (!fresh.length) return `Câu ${listNos(redo)} chưa đạt. Viết lại các câu này trước${where}, rồi mới sang câu mới.`
+  return `Câu ${listNos(redo)} chưa đạt: viết lại câu ${listNos(redo)}${where} và làm thêm câu ${listNos(fresh)}.`
 }
 
 /**
  * Một lượt luyện viết: bài chấm (nếu có) và các câu cần làm. Ô viết lại nằm ngay dưới phần chấm
  * của câu đó, câu mới nằm cuối, nút nộp đi theo ô cuối cùng. Bài cũ (đã nộp hoặc đã có đề khác)
- * không còn ô nhập, chỉ giữ đề của câu mới.
+ * không còn ô nhập, chỉ giữ đề của câu mới. Không dùng thẻ <form> vì phần lưu từ gợi ý nằm bên
+ * trong đã là một form.
  */
 export function PracticeForm({
   review,
   tasks,
+  messageId,
+  saving,
   open,
   busy,
   answers,
@@ -210,6 +215,8 @@ export function PracticeForm({
 }: {
   review?: PracticeReview
   tasks: PracticeTask[]
+  messageId: string
+  saving: SaveProps
   open: boolean
   busy: boolean
   answers: string[]
@@ -217,17 +224,14 @@ export function PracticeForm({
   onSubmit: () => void
   onSetup: () => void
 }) {
-  const formRef = useRef<HTMLFormElement>(null)
+  const formRef = useRef<HTMLDivElement>(null)
+  const [hinted, setHinted] = useState<number[]>([]) // số thứ tự các câu đang mở gợi ý
   const formId = useId()
   const missing = tasks.filter((_, i) => !answers[i]?.trim())
   const ready = missing.length === 0 && !busy
-  const submit = (e?: FormEvent) => {
-    e?.preventDefault()
-    if (ready) onSubmit()
-  }
   /** Các ô có thể nằm xa nhau: đưa con trỏ tới ô đầu tiên còn trống. false = đã viết đủ */
   const toEmptyBox = () => {
-    const empty = [...(formRef.current?.querySelectorAll('textarea') ?? [])].find((b) => !b.value.trim())
+    const empty = [...(formRef.current?.querySelectorAll<HTMLTextAreaElement>('.chat-task-card > textarea') ?? [])].find((b) => !b.value.trim())
     empty?.focus()
     return Boolean(empty)
   }
@@ -236,6 +240,8 @@ export function PracticeForm({
     const i = tasks.indexOf(t)
     const current = open && t === (missing[0] ?? tasks.at(-1)) // nơi "Về bài đang làm" dẫn tới
     const inputId = `${formId}-${t.no}`
+    const hints = t.hints ?? []
+    const showHints = hints.length > 0 && hinted.includes(t.no)
     const name = t.redo ? `Viết lại câu ${t.no}` : open ? `Dịch câu ${t.no} sang tiếng Anh` : `Câu ${t.no} – Câu mới`
     return (
       <div className="chat-task" key={t.no} id={current ? 'chat-open-task' : undefined}>
@@ -249,29 +255,47 @@ export function PracticeForm({
             <small>
               Chủ đề: {t.topic} · Pattern: <b lang="en">{t.pattern}</b> ({t.meaning})
             </small>
+            {hints.length > 0 && (
+              <button
+                type="button"
+                className="btn small chat-hint-btn"
+                aria-expanded={showHints}
+                onClick={() => setHinted(showHints ? hinted.filter((no) => no !== t.no) : [...hinted, t.no])}
+              >
+                {showHints ? 'Ẩn gợi ý' : `Gợi ý (${hints.length} từ)`}
+              </button>
+            )}
           </div>
+          {showHints && (
+            <VocabCards
+              hint
+              items={hints.map((h) => ({ word: h.word, pos: h.pos, meaning: h.vi, example: '' }))}
+              messageId={messageId}
+              {...saving}
+            />
+          )}
           {open && (
             <textarea
               id={inputId}
               rows={2}
               lang="en"
               spellCheck={false}
-              maxLength={800}
+              maxLength={380}
               value={answers[i] ?? ''}
               onChange={(e) => onAnswer(i, e.target.value)}
               onKeyDown={(e) => {
                 // Enter: sang ô còn trống, đủ hết thì nộp. Bộ gõ đang ghép chữ thì để yên.
                 if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
                 e.preventDefault()
-                if (!toEmptyBox()) submit()
+                if (!toEmptyBox() && ready) onSubmit()
               }}
             />
           )}
         </div>
         {open && i === tasks.length - 1 && (
           <div className="chat-task-foot">
-            <button type="submit" className="btn primary" disabled={!ready}>
-              {tasks.length > 1 ? 'Nộp cả hai câu' : 'Nộp bài'}
+            <button type="button" className="btn primary" disabled={!ready} onClick={onSubmit}>
+              {tasks.length > 2 ? `Nộp cả ${tasks.length} câu` : tasks.length > 1 ? 'Nộp cả hai câu' : 'Nộp bài'}
             </button>
             <button type="button" className="btn" onClick={onSetup} disabled={busy}>
               Đổi chủ đề
@@ -279,7 +303,7 @@ export function PracticeForm({
             <span role="status">
               {missing.length > 0 && (
                 <button type="button" onClick={toEmptyBox} title="Tới ô chưa viết">
-                  Còn câu {missing.map((m) => m.no).join(' và câu ')} chưa viết
+                  Còn câu {listNos(missing)} chưa viết
                 </button>
               )}
             </span>
@@ -291,7 +315,7 @@ export function PracticeForm({
 
   const graded = (t: PracticeTask) => Boolean(review?.results.some((r) => r.no === t.no))
   return (
-    <form ref={formRef} onSubmit={submit} aria-label={open ? 'Bài tập' : undefined}>
+    <div ref={formRef} role={open ? 'group' : undefined} aria-label={open ? 'Bài tập' : undefined}>
       {review && (
         <PracticeReviewCard
           review={review}
@@ -300,6 +324,6 @@ export function PracticeForm({
         />
       )}
       {tasks.filter((t) => !graded(t)).map(box)}
-    </form>
+    </div>
   )
 }

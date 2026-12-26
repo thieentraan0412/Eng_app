@@ -10,6 +10,7 @@ interface SaveEntry {
   meaning: string
   phonetic?: string
   pos?: string // từ loại người dùng đã chọn (n, v, adj…)
+  synonyms?: string // từ đồng nghĩa lưu kèm, mỗi dòng một từ: "glad: vui"
   deckId?: string // bộ từ người dùng chọn để lưu vào
 }
 

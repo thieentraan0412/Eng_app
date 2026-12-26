@@ -1,0 +1,707 @@
+/* ============================================================
+   Học từ vựng trong trang Trợ lý. Tiền tố: vstudy-
+   Dùng chung khung cuộn, nút, thông báo lỗi của chat.css.
+   ============================================================ */
+.vstudy {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 24px 20px 32px;
+}
+.vstudy h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+.vstudy-note {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--text-soft);
+}
+
+/* ---------- Bảng chọn bài: khung và ô chọn dùng chung với "Luyện viết câu" ---------- */
+.vstudy-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.vstudy-pick > span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+/* Nút mở danh sách từ, trông như ô chọn bên cạnh */
+.vstudy-pick button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.vstudy-pick button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.vstudy-pick button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.vstudy-pick button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vstudy-pick .ico {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+}
+.vstudy-pick [aria-expanded='true'] .ico {
+  transform: rotate(180deg);
+}
+.vstudy-words {
+  margin-bottom: 12px;
+}
+.vstudy-tools {
+  display: flex;
+  gap: 10px;
+}
+.vstudy-tools .btn {
+  flex: 0 0 auto;
+}
+.vstudy-tools input,
+.vstudy-card :is(input, textarea) {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.vstudy-tools input:focus-visible,
+.vstudy-list input:focus-visible,
+.vstudy-card :is(input, textarea):focus-visible {
+  outline: 2px solid var(--primary);
+}
+.vstudy ul,
+.vstudy-setup ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vstudy-setup .vstudy-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 0 16px;
+  max-height: min(320px, 38vh); /* danh sách cuộn riêng, nút Bắt đầu học luôn trong tầm mắt */
+  margin-top: 6px;
+  overflow-y: auto;
+}
+/* Chọn chủ đề, bộ từ, kiểu bài: tên ngắn nên xếp nhiều cột */
+.vstudy-setup .is-short {
+  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
+  margin: 0 0 12px;
+}
+.vstudy-list li {
+  border-bottom: 1px solid var(--border);
+  content-visibility: auto; /* bộ cả nghìn từ vẫn cuộn mượt */
+  contain-intrinsic-size: auto 56px;
+}
+/* Tên bộ, khi danh sách có từ của nhiều bộ */
+.vstudy-list .vstudy-deck {
+  grid-column: 1 / -1;
+  padding: 10px 8px 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.vstudy-list label {
+  display: flex;
+  gap: 10px;
+  height: 100%;
+  padding: 8px;
+  border-radius: var(--r-sm);
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.vstudy-list label:hover {
+  background: var(--surface-hover);
+}
+.vstudy-list label:has(:disabled) {
+  opacity: 0.6;
+  cursor: default;
+}
+.vstudy-list input {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--primary);
+}
+.vstudy-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vstudy-list b {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.vstudy-setup .chat-practice-foot .primary {
+  flex: 0 0 auto;
+}
+
+/* ---------- Làm bài ---------- */
+.vstudy-progress {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+  font-size: 14px;
+  color: var(--text-soft);
+}
+.vstudy-progress progress {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border: none;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--border);
+  appearance: none;
+}
+.vstudy-progress progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.vstudy-progress progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--primary);
+}
+.vstudy-progress progress::-moz-progress-bar {
+  background: var(--primary);
+}
+
+/* Dải số: mỗi ô là một từ trong nhóm, kèm trạng thái */
+.vstudy .vstudy-steps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+}
+.vstudy .vstudy-steps.is-linked {
+  flex-wrap: nowrap;
+  gap: 0;
+}
+.vstudy-steps li {
+  display: flex;
+  align-items: center;
+}
+.is-linked li + li {
+  flex: 0 1 60px;
+  min-width: 0;
+}
+.is-linked li + li::before {
+  content: '';
+  flex: 1;
+  height: 2px;
+  background: var(--border-strong);
+}
+.vstudy-steps button {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.vstudy-steps button:hover {
+  background: var(--surface-hover);
+}
+.vstudy-steps .ico {
+  width: 16px;
+  height: 16px;
+}
+.vstudy-steps .is-draft,
+.vstudy-steps .is-grading {
+  border-style: dashed;
+  border-color: var(--primary);
+  color: var(--text);
+}
+.vstudy-steps .is-ok {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--success) 18%, var(--surface));
+  color: color-mix(in srgb, var(--success) 60%, var(--text));
+}
+.vstudy-steps .is-again {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--warn) 20%, var(--surface));
+  color: color-mix(in srgb, var(--warn) 55%, var(--text));
+}
+.vstudy-steps .is-error {
+  border-color: var(--danger);
+  color: color-mix(in srgb, var(--danger) 75%, var(--text));
+}
+.vstudy-steps [aria-current] {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--primary);
+}
+.vstudy-steps [aria-current]:is(.is-new, .is-draft) {
+  border: 1.5px solid transparent;
+  background: color-mix(in srgb, var(--primary) 85%, #000); /* nền tối: chữ trắng trên --primary hơi mờ */
+  color: #fff;
+}
+
+.vstudy-card {
+  padding: 18px 24px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.vstudy-card h2 {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text-soft);
+}
+.vstudy small {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--text-soft);
+}
+.vstudy-word-part {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0 22px;
+  text-align: center;
+}
+.vstudy-word-part > * {
+  max-width: 100%;
+  margin: 0;
+}
+.vstudy-ask {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.vstudy-say {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.vstudy-play {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border: none;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.vstudy-play:hover {
+  background: color-mix(in srgb, var(--primary) 18%, var(--surface));
+}
+.vstudy .vstudy-play .ico {
+  width: 30px;
+  height: 30px;
+}
+.vstudy-type {
+  width: 420px;
+}
+.vstudy-type label,
+.vstudy-label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.vstudy-card input {
+  min-height: 52px;
+  border-radius: var(--r-md);
+  font-size: 20px;
+  text-align: center;
+}
+.vstudy-card textarea {
+  display: block;
+  min-height: 76px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  font-size: 16px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.vstudy-card [aria-invalid='true'] {
+  border-color: var(--danger) !important;
+}
+.vstudy-status {
+  min-height: 22px; /* có hay không có lời báo thì phần bên dưới vẫn đứng yên */
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: color-mix(in srgb, var(--danger) 75%, var(--text));
+}
+.vstudy-letters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 18px;
+  margin: 0 0 10px;
+}
+.vstudy-letters span {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+.vstudy-letters i {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 32px;
+  border-bottom: 2px solid var(--border-strong);
+  font-size: 18px;
+  font-style: normal;
+  font-weight: 650;
+  color: var(--primary);
+}
+.vstudy-answer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 10px;
+  color: var(--text-soft);
+}
+.vstudy-answer strong {
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--primary);
+  overflow-wrap: anywhere;
+}
+.vstudy-verdict {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+.vstudy-verdict.is-ok {
+  color: color-mix(in srgb, var(--success) 60%, var(--text));
+}
+
+/* Gợi ý */
+.vstudy-help {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.vstudy-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: inherit;
+  gap: 6px;
+}
+.vstudy-word-part .vstudy-chips {
+  justify-content: center;
+}
+.vstudy-chips > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.vstudy-chips .ico {
+  width: 15px;
+  height: 15px;
+}
+.vstudy-chips button {
+  min-height: 32px;
+  padding: 4px 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.vstudy-chips button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.vstudy-chips button[aria-pressed='true'] {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.vstudy-chips .is-answer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 600;
+  color: var(--primary);
+}
+.vstudy-chips button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.vstudy-help dl {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  text-align: left;
+}
+.vstudy-help dl > div {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  gap: 2px 12px;
+}
+.vstudy-help dt {
+  font-size: 13px;
+  line-height: 24px;
+  color: var(--text-soft);
+}
+.vstudy-help dd {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+.vstudy-help dd.is-listed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.vstudy-help .is-listed span {
+  padding: 1px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* Viết lại câu */
+.vstudy-sentence {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 0 0;
+  border-top: 1px solid var(--border);
+}
+.vstudy-sentence > :is(p, .chat-typing) {
+  margin: 0;
+}
+.vstudy-sentence .vstudy-label {
+  margin-bottom: -6px;
+}
+.vstudy-vi,
+.vstudy-sentence > .chat-typing {
+  min-height: 28px; /* câu hiện ra không đẩy ô viết xuống */
+}
+.vstudy-vi {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 28px;
+  overflow-wrap: anywhere;
+}
+.vstudy-lost {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 14px;
+}
+.vstudy-mine > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.vstudy-mine p {
+  margin: 2px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.vstudy-mine.is-model p {
+  background: color-mix(in srgb, var(--success) 9%, var(--surface));
+}
+.vstudy-mine .chat-ibtn {
+  display: inline-grid;
+  margin: -6px 0 -6px 4px;
+  vertical-align: middle;
+}
+
+/* Chân thẻ: từ trước, việc đang làm, từ sau */
+.vstudy-bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-top: 22px;
+}
+.vstudy-prev {
+  justify-self: start;
+}
+.vstudy-bar .vstudy-actions {
+  grid-column: 2;
+  justify-content: center;
+}
+.vstudy-next {
+  grid-column: 3;
+  justify-self: end;
+}
+.vstudy-bar .ico {
+  width: 16px;
+  height: 16px;
+}
+.vstudy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vstudy-group ~ .vstudy-actions {
+  margin-top: 20px;
+}
+.vstudy-drafts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: var(--text-soft);
+}
+
+/* ---------- Kết quả ---------- */
+.vstudy-group {
+  margin-top: 20px;
+}
+.vstudy-group h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.vstudy-group li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+.vstudy-group .chat-chip {
+  margin-left: 8px;
+  white-space: nowrap;
+}
+.vstudy-group b {
+  margin-right: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+@media (max-width: 600px) {
+  .vstudy {
+    padding: 16px 14px 24px;
+  }
+  .vstudy-card {
+    padding: 14px 16px 16px;
+  }
+  .vstudy-ask {
+    font-size: 24px;
+  }
+  .vstudy-help dl > div {
+    grid-template-columns: 1fr;
+  }
+  /* Việc đang làm chiếm trọn hàng trên, qua lại từ trước, từ sau ở hàng dưới */
+  .vstudy-bar {
+    grid-template-columns: 1fr 1fr;
+  }
+  .vstudy-bar .vstudy-actions {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .vstudy-bar .vstudy-actions:empty {
+    display: none;
+  }
+  .vstudy-actions .btn {
+    flex: 1 1 auto;
+  }
+  .vstudy-next {
+    grid-column: 2;
+  }
+}
+@media (pointer: coarse) {
+  .vstudy .btn,
+  .vstudy-chips button,
+  .vstudy-pick button,
+  .vstudy-tools input {
+    min-height: 44px;
+  }
+  .vstudy-steps button,
+  .vstudy .chat-ibtn {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vstudy-steps button,
+  .vstudy-play,
+  .vstudy-chips button {
+    transition: none;
+  }
+}

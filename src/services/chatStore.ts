@@ -32,7 +32,7 @@ interface ChatState {
   pending: { threadId: string; messageId: string; text: string } | null
   failed: Record<string, FailedReply> // theo id tin của người dùng
   drafts: Record<string, string>
-  savedWords: Record<string, true> // "<id tin>:<vị trí>" đã lưu vào bộ từ
+  savedWords: Record<string, true> // từ đã lưu vào bộ từ, theo khóa trong VocabCards
 }
 
 const empty = (userId: string | null): ChatState => ({

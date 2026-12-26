@@ -25,6 +25,7 @@ import { lookupWordDetails, posLabelVi, type DictionaryPosGroup } from '../servi
 import { foldQuery } from '../services/docSearch'
 import { sortPos, splitPos, useMeaningPos, withPos } from '../services/meaningPos'
 import { quickDecks, rememberDeck } from '../services/recentDecks'
+import { lookupSynonyms, synonymLines, type Synonym, type SynonymGroup } from '../services/synonyms'
 import { speak, stopSpeaking, ttsSupported } from '../services/tts'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
 import type { DesktopTranslateState } from '../vite-env'
@@ -35,10 +36,10 @@ import '../styles/desktoptranslate.css'
 //   Biểu tượng: bôi chữ xong main chỉ hiện nút nhỏ cạnh con trỏ. Rê chuột vào
 //     là tải trước bản dịch; giữ 250ms hoặc bấm thì xin main mở thẻ.
 //   Thẻ nhiều nguồn, đều tra online: mỗi nguồn một khối gập/mở được, trạng thái riêng.
-//     Từ đơn: Google Dịch · MyMemory · Anh–Anh & ví dụ
+//     Từ đơn: Google Dịch · MyMemory · Đồng nghĩa · Anh–Anh & ví dụ
 //     Câu/cụm: Google Dịch · MyMemory
 //   Bấm một dòng nghĩa bất kỳ để đổ vào ô "Nghĩa lưu" (kèm từ loại: "(n) sự bảo vệ"),
-//   rồi Lưu vào bộ từ.
+//   rồi Lưu vào bộ từ. Từ đồng nghĩa nào được chọn thì lưu chung trong thẻ của từ đó.
 // Mockup: EngMaster_Redesign/13-dich-nhanh
 // ============================================================
 
@@ -46,11 +47,12 @@ const HOVER_OPEN_MS = 250
 const SECTIONS_KEY = 'desktop_translate_sections' // khối nào đang gập (nhớ giữa các lần)
 
 type Status = 'loading' | 'ok' | 'empty' | 'error' | 'nomeaning' | 'limit'
-type SourceId = 'google' | 'mymemory' | 'en'
+type SourceId = 'google' | 'mymemory' | 'syn' | 'en'
 
 const SOURCE_META: Record<SourceId, { mark: string; name: string; tag: string }> = {
   google: { mark: 'G', name: 'Google Dịch', tag: 'online' },
   mymemory: { mark: 'M', name: 'MyMemory', tag: 'online' },
+  syn: { mark: '≈', name: 'Đồng nghĩa', tag: 'online' },
   en: { mark: 'A', name: 'Anh–Anh & ví dụ', tag: 'online' },
 }
 
@@ -96,6 +98,7 @@ function useSources(text: string, active: boolean) {
   const [details, setDetails] = useState<{ groups: DictionaryPosGroup[]; phonetic?: string } | null>(
     null,
   )
+  const [synonyms, setSynonyms] = useState<SynonymGroup[] | null>() // undefined = đang tra, null = lỗi mạng
 
   useEffect(() => {
     if (!active) return
@@ -120,6 +123,8 @@ function useSources(text: string, active: boolean) {
     const word = query.toLowerCase()
     setSenses(null)
     setDetails(null)
+    setSynonyms(undefined)
+    void lookupSynonyms(word).then((list) => !cancelled && setSynonyms(list))
     translateSenses(word)
       .then((list) => !cancelled && setSenses(groupSensesByPos(list)))
       .catch(() => !cancelled && setSenses([]))
@@ -159,6 +164,7 @@ function useSources(text: string, active: boolean) {
     sensesLoading: kind === 'word' && senses === null,
     enGroups,
     enStatus,
+    synonyms,
     phonetic: details?.phonetic,
     posOf,
     retry: () => setAttempt((n) => n + 1),
@@ -302,6 +308,8 @@ function TranslateCard({
 
   const [picked, setPicked] = useState<{ text: string; pos?: string } | null>(null) // nghĩa vừa bấm
   const [typed, setTyped] = useState<string | null>(null) // chữ tự gõ trong ô Nghĩa lưu
+  const [synPicked, setSynPicked] = useState<string[]>([]) // từ đồng nghĩa lưu kèm (synKey)
+  const [synReady, setSynReady] = useState(true) // false = DB chưa có cột để lưu
   const [posFilter, setPosFilter] = useState('all')
   const [saved, setSaved] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -329,6 +337,7 @@ function TranslateCard({
         })
       })
       .catch(() => {})
+    CloudApi.hasSynonymsColumn().then(setSynReady, () => {})
   }, [])
 
   // Báo chiều cao thật để main đặt cửa sổ vừa khít thẻ
@@ -388,6 +397,9 @@ function TranslateCard({
     setSaved(false)
   }
 
+  const synGroups = src.synonyms ?? []
+  const synChosen = synGroups.flatMap((g) => g.words).filter((s) => synPicked.includes(synKey(s)))
+
   const choosePos = (p: string) => {
     setPosFilter(p)
     // Đổi từ loại -> ô Nghĩa lưu nhận tối đa 3 nghĩa của loại đó (như popup cũ)
@@ -409,7 +421,13 @@ function TranslateCard({
   const save = (target = deckId) => {
     if (!label.text || saved) return
     window.api.saveDesktopTranslate(
-      { word: headword, meaning: vi.trim(), phonetic: isWord ? src.phonetic : undefined, pos: activePos },
+      {
+        word: headword,
+        meaning: vi.trim(),
+        phonetic: isWord ? src.phonetic : undefined,
+        pos: activePos,
+        synonyms: synChosen.length > 0 ? synonymLines(synChosen) : undefined,
+      },
       target || undefined,
     )
     if (target) {
@@ -539,6 +557,90 @@ function TranslateCard({
   pushTranslation('mymemory', src.mymemory, [], false)
 
   if (isWord) {
+    const shown = synGroups.filter((g) => inPos(g.pos))
+    const keys = shown.flatMap((g) => g.words.map(synKey))
+    const total = synGroups.reduce((n, g) => n + g.words.length, 0)
+    const allPicked = keys.every((k) => synPicked.includes(k))
+    const locked = saved || !synReady // đã lưu rồi thì chọn thêm cũng không vào thẻ đó nữa
+    if (src.synonyms === undefined) {
+      sections.push({ id: 'syn', status: 'loading', state: <Loading />, body: <Skeleton /> })
+    } else if (src.synonyms === null) {
+      sections.push({ id: 'syn', status: 'error', state: 'Mất kết nối', body: <ErrorRow onRetry={src.retry} /> })
+    } else if (total === 0) {
+      sections.push({
+        id: 'syn',
+        status: 'empty',
+        state: 'Không có kết quả',
+        body: <p className="dt-empty">Không tìm thấy từ đồng nghĩa của “{headword}”.</p>,
+      })
+    } else {
+      sections.push({
+        id: 'syn',
+        status: 'ok',
+        state: synChosen.length > 0 ? `Đã chọn ${synChosen.length}/${total}` : `${total} từ`,
+        body: (
+          <>
+            {!synReady ? (
+              <p className="dt-note">
+                Chưa lưu kèm được: database chưa có chỗ chứa từ đồng nghĩa. Chạy file
+                supabase/add_card_synonyms.sql trong Supabase → SQL Editor.
+              </p>
+            ) : keys.length === 0 ? (
+              <p className="dt-empty">Không có từ đồng nghĩa nào thuộc loại này.</p>
+            ) : (
+              <div className="dt-syn-bar">
+                Bấm từ muốn lưu kèm
+                <button
+                  type="button"
+                  className="dt-link"
+                  disabled={locked}
+                  onClick={() =>
+                    setSynPicked((cur) => {
+                      const rest = cur.filter((k) => !keys.includes(k))
+                      return allPicked ? rest : [...rest, ...keys]
+                    })
+                  }
+                >
+                  {allPicked ? 'Bỏ chọn hết' : 'Chọn hết'}
+                </button>
+              </div>
+            )}
+            {shown.map((g) => (
+              <div className="dt-grp" key={g.pos}>
+                <span className="dt-pos" title={posLabelVi(g.pos)}>
+                  {g.pos}
+                </span>
+                <div className="dt-syns">
+                  {g.words.map((s) => {
+                    const key = synKey(s)
+                    const on = synPicked.includes(key)
+                    return (
+                      <button
+                        type="button"
+                        key={key}
+                        className="dt-syn"
+                        aria-pressed={on}
+                        disabled={locked}
+                        onClick={() =>
+                          setSynPicked((cur) => (on ? cur.filter((k) => k !== key) : [...cur, key]))
+                        }
+                      >
+                        <Icon name={on ? 'check' : 'plus'} />
+                        <span>
+                          <b>{s.word}</b>
+                          {s.vi && <> {s.vi}</>}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+          </>
+        ),
+      })
+    }
+
     const st = src.enStatus
     let state: ReactNode = null
     let body: ReactNode = null
@@ -768,6 +870,24 @@ function TranslateCard({
               }}
             />
           </label>
+          {/* Khối Đồng nghĩa có thể đang cuộn khuất: nhắc lại ở đây những từ sẽ lưu kèm */}
+          {synChosen.length > 0 && (
+            <div className="dt-field dt-with">
+              <span>Lưu kèm</span>
+              <p>{synChosen.map((s) => s.word).join(', ')}</p>
+              {!saved && (
+                <button
+                  type="button"
+                  className="dt-ibtn sm"
+                  onClick={() => setSynPicked([])}
+                  title="Bỏ các từ đồng nghĩa lưu kèm"
+                  aria-label="Bỏ các từ đồng nghĩa lưu kèm"
+                >
+                  <Icon name="x" />
+                </button>
+              )}
+            </div>
+          )}
           {/* Chỉ có 1 bộ thì nút Lưu là đủ. Lưu xong, hàng này báo đã vào bộ nào —
               bấm nhầm nút là thấy ngay. */}
           {quick.length > 1 && (
@@ -842,6 +962,9 @@ function TranslateCard({
     </div>
   )
 }
+
+// Cùng một chữ có thể đồng nghĩa ở hai từ loại (cut: v, n) với nghĩa khác nhau
+const synKey = (s: Synonym) => `${s.pos}|${s.word}`
 
 // Chọn bộ từ — danh sách vẽ NGAY TRONG thẻ, không dùng <select>: danh sách của
 // <select> là cửa sổ riêng của hệ điều hành, thò ra ngoài cửa sổ thẻ. Bấm vào đó

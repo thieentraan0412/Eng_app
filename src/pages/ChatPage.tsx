@@ -4,39 +4,43 @@ import Icon from '../components/Icon'
 import Composer from '../components/chat/Composer'
 import { PracticeSetupForm } from '../components/chat/PracticePanel'
 import MessageList from '../components/chat/MessageList'
+import StudySetup from '../components/chat/StudySetup'
 import ThreadList from '../components/chat/ThreadList'
 import type { SaveWord } from '../components/chat/VocabCards'
+import VocabStudy from '../components/chat/VocabStudy'
 import { useAuth } from '../contexts/AuthContext'
 import {
-  answerKey, loadSetup, newSentenceText, nextSeed, openTaskId, saveSetup, submitText, type PracticeSetup,
+  answerKey, loadSetup, newRequest, newSentenceText, nextSeeds, openTaskId, saveSetup, seedsAfter, submitRequest, submitText,
+  type PracticeSetup,
 } from '../services/chatPractice'
 import { chat, draftKey, useChat } from '../services/chatStore'
 import { MESSAGE_PAGE, type ChatThread, type PracticeTask } from '../services/cloud/chatCloud'
 import { isMissingSchema } from '../services/cloud/cloudError'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
+import { usePracticeLibrary } from '../services/practiceLibrary'
+import { unlockSpeech } from '../services/tts'
+import { study, useStudy, wordsLeft } from '../services/vocabStudy'
 import '../styles/chat.css'
+import type { PageKey } from './pages'
 
 const NOTICE_KEY = 'chat_notice_ok'
-const SUGGESTIONS = [
-  'Phân biệt “affect” và “effect”',
-  'Sửa câu: I have went to Da Lat last year.',
-  'Đóng vai phục vụ nhà hàng, mình là khách. Bắt đầu đi.',
-  'Cho mình 5 từ vựng về môi trường để viết IELTS',
-]
 
 const loadError = (e: unknown, what: string) =>
   isMissingSchema(e)
     ? 'Database chưa có bảng của trợ lý. Hãy chạy file supabase/chatbot.sql trong SQL Editor của Supabase.'
     : `Chưa tải được ${what}. Kiểm tra kết nối mạng.`
 
-export default function ChatPage({ onSaveWord }: { onSaveWord: SaveWord }) {
+export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveWord; onNavigate: (page: PageKey) => void }) {
   const { user } = useAuth()
   const s = useChat()
   const [listOpen, setListOpen] = useState(false) // danh sách dạng ngăn kéo ở màn hẹp
   const closeRef = useRef<HTMLButtonElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const [setupOpen, setSetupOpen] = useState(false) // đang chọn chủ đề, pattern để luyện viết
+  const [setup, setSetup] = useState<'write' | 'study' | null>(null) // bảng chọn bài đang mở trên ô nhập
+  const { lib } = usePracticeLibrary(user?.id)
+  const lesson = useStudy(user?.id)
+  const [lessonOpen, setLessonOpen] = useState(lesson !== null) // lượt học từ vựng thay chỗ khung chat
   const [decks, setDecks] = useState<Deck[]>([])
   const [noticeOk, setNoticeOk] = useState(() => localStorage.getItem(NOTICE_KEY) === '1')
   const [deleting, setDeleting] = useState<ChatThread | null>(null)
@@ -74,19 +78,30 @@ export default function ChatPage({ onSaveWord }: { onSaveWord: SaveWord }) {
   const loading = s.activeId !== null && s.loadingId === s.activeId && messages.length === 0
   const openId = openTaskId(messages)
 
-  const newSentence = (setup: PracticeSetup) => {
-    const seed = nextSeed(setup, messages)
-    if (!seed || s.pending) return
-    setSetupOpen(false)
-    chat.send(newSentenceText(seed), { kind: 'new', ...seed })
+  const newSentences = (setup: PracticeSetup) => {
+    const seeds = nextSeeds(lib, setup, messages)
+    if (!seeds.length || s.pending) return
+    setSetup(null)
+    chat.send(newSentenceText(seeds), newRequest(seeds))
   }
 
   const submitTasks = (messageId: string, tasks: PracticeTask[]) => {
-    const next = nextSeed(loadSetup(), messages)
     const answers = tasks.map((t) => ({ ...t, answer: (s.drafts[answerKey(messageId, t.no)] ?? '').replace(/\s+/g, ' ').trim() }))
-    if (!next || s.pending || answers.some((a) => !a.answer)) return
-    setSetupOpen(false)
-    chat.send(submitText(answers), { kind: 'submit', answers, next })
+    if (s.pending || answers.some((a) => !a.answer)) return
+    setSetup(null)
+    chat.send(submitText(answers), submitRequest(answers, seedsAfter(lib, tasks, messages)))
+  }
+
+  const studyOpen = lessonOpen && lesson !== null
+  /** Đang học dở thì học tiếp, không thì mở bảng chọn bộ từ */
+  const openStudy = () => {
+    if (lesson?.page.length) setLessonOpen(true)
+    else newLesson()
+  }
+  const newLesson = () => {
+    study.close()
+    setLessonOpen(false)
+    setSetup('study')
   }
 
   const title = s.threads?.find((t) => t.id === s.activeId)?.title ?? 'Cuộc trò chuyện mới'
@@ -94,7 +109,8 @@ export default function ChatPage({ onSaveWord }: { onSaveWord: SaveWord }) {
   const pick = (id: string | null) => {
     chat.select(id)
     setListOpen(false)
-    setSetupOpen(false)
+    setSetup(null)
+    setLessonOpen(false)
     setActionError('')
   }
 
@@ -125,9 +141,20 @@ export default function ChatPage({ onSaveWord }: { onSaveWord: SaveWord }) {
       <div className="chat-scrim" onClick={() => setListOpen(false)} />
       <section className="chat-main" aria-label="Khung nhắn tin">
         <header className="chat-head">
-          <h1 title={title}>{title}</h1>
-          {s.activeId !== null && !openId && !setupOpen && (
-            <button type="button" className="btn small" onClick={() => setSetupOpen(true)}>
+          <h1 title={studyOpen ? undefined : title}>{studyOpen ? 'Học từ vựng' : title}</h1>
+          {studyOpen ? (
+            <button type="button" className="btn small" onClick={() => setLessonOpen(false)}>
+              Về trò chuyện
+            </button>
+          ) : (
+            s.activeId !== null && setup !== 'study' && (
+              <button type="button" className="btn small" onClick={openStudy}>
+                Học từ vựng
+              </button>
+            )
+          )}
+          {!studyOpen && s.activeId !== null && !openId && setup !== 'write' && (
+            <button type="button" className="btn small" onClick={() => setSetup('write')}>
               Luyện viết
             </button>
           )}
@@ -178,94 +205,114 @@ export default function ChatPage({ onSaveWord }: { onSaveWord: SaveWord }) {
           </div>
         )}
 
-        <MessageList
-          threadId={s.activeId}
-          messages={messages}
-          streaming={here ? s.pending!.text : null}
-          failed={s.failed}
-          decks={decks}
-          savedWords={s.savedWords}
-          busyElsewhere={s.pending !== null && !here}
-          onRetry={chat.retry}
-          onSaveWord={onSaveWord}
-          onSavedWord={chat.markSaved}
-          answers={s.drafts}
-          onAnswer={chat.setAnswer}
-          onSubmit={submitTasks}
-          onSetup={() => setSetupOpen(true)}
-        >
-          {s.activeId === null && (
-            <div className="chat-empty">
-              <h2>Hôm nay bạn muốn học gì?</h2>
-              <p>Hỏi nghĩa từ, nhờ sửa câu, hoặc trò chuyện bằng tiếng Anh.</p>
-              <button type="button" className="chat-start" onClick={() => setSetupOpen(true)}>
-                <Icon name="pen" />
-                <span>
-                  <b>Luyện viết câu theo pattern</b>
-                  Trợ lý đưa câu tiếng Việt, bạn viết tiếng Anh, rồi được chấm và chỉ cách viết hay hơn.
-                </span>
-              </button>
-              <div className="chat-suggest">
-                {SUGGESTIONS.map((q) => (
-                  <button key={q} type="button" onClick={() => chat.send(q)} disabled={s.pending !== null}>
-                    {q}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {loading && (
-            <div className="chat-skel" aria-label="Đang tải tin nhắn">
-              <i />
-              <i />
-              <i />
-            </div>
-          )}
-          {s.messagesError !== null && (
-            <div className="chat-fail" role="alert">
-              <Icon name="alert" />
-              <span>{loadError(s.messagesError, 'tin nhắn')}</span>
-              <button type="button" className="btn small" onClick={() => s.activeId && void chat.loadMessages(s.activeId)}>
-                Tải lại
-              </button>
-            </div>
-          )}
-          {messages.length >= MESSAGE_PAGE && (
-            <p className="chat-flag">Chỉ hiện {MESSAGE_PAGE} tin gần nhất.</p>
-          )}
-        </MessageList>
-
-        {setupOpen ? (
-          <PracticeSetupForm
-            initial={loadSetup()}
-            busy={s.pending !== null}
-            onStart={(setup) => {
-              saveSetup(setup)
-              newSentence(setup)
-            }}
-            onClose={() => setSetupOpen(false)}
-          />
-        ) : openId && openId !== messages.at(-1)?.id && !here ? (
-          <div className="chat-practice is-bar">
-            <p>Bạn còn bài luyện viết chưa nộp.</p>
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => document.getElementById('chat-open-task')?.scrollIntoView({ block: 'center' })}
+        {studyOpen ? (
+          <VocabStudy session={lesson} onNew={newLesson} onOpenThread={pick} onLeave={() => setLessonOpen(false)} />
+        ) : (
+          <>
+            <MessageList
+              threadId={s.activeId}
+              messages={messages}
+              streaming={here ? s.pending!.text : null}
+              failed={s.failed}
+              decks={decks}
+              savedWords={s.savedWords}
+              busyElsewhere={s.pending !== null && !here}
+              onRetry={chat.retry}
+              onSaveWord={onSaveWord}
+              onSavedWord={chat.markSaved}
+              answers={s.drafts}
+              onAnswer={chat.setAnswer}
+              onSubmit={submitTasks}
+              onSetup={() => setSetup('write')}
             >
-              Về bài đang làm
-            </button>
-          </div>
-        ) : null}
-        <Composer
-          inputRef={inputRef}
-          placeholder={openId ? 'Chưa hiểu chỗ nào thì hỏi ở đây…' : 'Hỏi về từ vựng, ngữ pháp, hoặc dán câu cần sửa…'}
-          value={s.drafts[draftKey(s.activeId)] ?? ''}
-          busy={s.pending !== null}
-          onChange={chat.setDraft}
-          onSend={() => chat.send(s.drafts[draftKey(s.activeId)] ?? '')}
-          onStop={chat.stop}
-        />
+              {s.activeId === null && (
+                <div className="chat-empty">
+                  <h2>Hôm nay bạn muốn học gì?</h2>
+                  <p>Hỏi nghĩa từ, nhờ sửa câu, hoặc trò chuyện bằng tiếng Anh.</p>
+                  <button type="button" className="chat-start" onClick={() => setSetup('write')}>
+                    <Icon name="pen" />
+                    <span>
+                      <b>Luyện viết câu theo pattern</b>
+                      Trợ lý đưa câu tiếng Việt, bạn viết tiếng Anh, rồi được chấm và chỉ cách viết hay hơn.
+                    </span>
+                  </button>
+                  <button type="button" className="chat-start" onClick={openStudy}>
+                    <Icon name="stack" />
+                    <span>
+                      <b>{lesson?.page.length ? 'Học tiếp từ vựng' : 'Học từ vựng'}</b>
+                      {lesson?.page.length
+                        ? `Bộ ${lesson.deckName}, còn ${wordsLeft(lesson)} từ chưa xong.`
+                        : 'Chọn bộ từ, rồi nghe chép từ, hoặc nhìn nghĩa viết từ và đặt câu cho trợ lý chấm.'}
+                    </span>
+                  </button>
+                </div>
+              )}
+              {loading && (
+                <div className="chat-skel" aria-label="Đang tải tin nhắn">
+                  <i />
+                  <i />
+                  <i />
+                </div>
+              )}
+              {s.messagesError !== null && (
+                <div className="chat-fail" role="alert">
+                  <Icon name="alert" />
+                  <span>{loadError(s.messagesError, 'tin nhắn')}</span>
+                  <button type="button" className="btn small" onClick={() => s.activeId && void chat.loadMessages(s.activeId)}>
+                    Tải lại
+                  </button>
+                </div>
+              )}
+              {messages.length >= MESSAGE_PAGE && (
+                <p className="chat-flag">Chỉ hiện {MESSAGE_PAGE} tin gần nhất.</p>
+              )}
+            </MessageList>
+
+            {setup === 'study' ? (
+              <StudySetup
+                onStart={(deckName, cards, choice) => {
+                  unlockSpeech() // Safari chỉ cho tự đọc sau một lượt đọc nằm trong thao tác bấm
+                  study.start(userId, deckName, cards, choice)
+                  setSetup(null)
+                  setLessonOpen(true)
+                }}
+                onClose={() => setSetup(null)}
+              />
+            ) : setup === 'write' ? (
+              <PracticeSetupForm
+                lib={lib}
+                initial={loadSetup(lib)}
+                busy={s.pending !== null}
+                onStart={(choice) => {
+                  saveSetup(choice)
+                  newSentences(choice)
+                }}
+                onManage={() => onNavigate('documents')}
+                onClose={() => setSetup(null)}
+              />
+            ) : openId && openId !== messages.at(-1)?.id && !here ? (
+              <div className="chat-practice is-bar">
+                <p>Bạn còn bài luyện viết chưa nộp.</p>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => document.getElementById('chat-open-task')?.scrollIntoView({ block: 'center' })}
+                >
+                  Về bài đang làm
+                </button>
+              </div>
+            ) : null}
+            <Composer
+              inputRef={inputRef}
+              placeholder={openId ? 'Chưa hiểu chỗ nào thì hỏi ở đây…' : 'Hỏi về từ vựng, ngữ pháp, hoặc dán câu cần sửa…'}
+              value={s.drafts[draftKey(s.activeId)] ?? ''}
+              busy={s.pending !== null}
+              onChange={chat.setDraft}
+              onSend={() => chat.send(s.drafts[draftKey(s.activeId)] ?? '')}
+              onStop={chat.stop}
+            />
+          </>
+        )}
       </section>
 
       <aside className="chat-side" aria-label="Các cuộc trò chuyện">

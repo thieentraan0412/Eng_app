@@ -21,8 +21,15 @@ export interface PracticeSeed {
   topic: string
   level: string
 }
+/** Từ khó trong câu tiếng Việt và cách nói tiếng Anh, chỉ hiện khi bấm Gợi ý */
+export interface PracticeHint {
+  vi: string
+  word: string
+  pos: string
+}
 export interface PracticeTask extends PracticeSeed {
   vi: string // câu tiếng Việt cần viết sang tiếng Anh
+  hints?: PracticeHint[] // không có: câu ra từ bản cũ, hoặc AI quên
   redo?: boolean // làm lại câu chưa đạt
 }
 export interface PracticeAnswer extends PracticeTask {
@@ -48,10 +55,11 @@ export interface PracticeReview {
   structures: { name: string; meaning: string; examples: string[] }[]
   tasks: PracticeTask[]
 }
-/** Gửi kèm tin nhắn: xin câu mới, hoặc nộp bài */
+/** Gửi kèm tin nhắn: xin câu mới, hoặc nộp bài. Một câu thì gửi thẳng, không bọc mảng: hàm chat bản cũ chỉ hiểu dạng đó. */
 export type PracticeRequest =
   | ({ kind: 'new' } & PracticeSeed)
-  | { kind: 'submit'; answers: PracticeAnswer[]; next: PracticeSeed }
+  | { kind: 'new'; seeds: PracticeSeed[] }
+  | { kind: 'submit'; answers: PracticeAnswer[]; next: PracticeSeed | PracticeSeed[] }
 /** Lưu cùng tin (data.practice), ở cả tin của người dùng lẫn câu trả lời */
 export type Practice = PracticeRequest | { kind: 'task'; tasks: PracticeTask[] } | PracticeReview
 
@@ -98,6 +106,21 @@ export async function hasChatAccess(): Promise<boolean> {
   const { data, error } = await supabase.from('chat_access').select('user_id').limit(1)
   if (error) throw error
   return data.length > 0
+}
+
+// ---------- Chủ đề và pattern đã đổi ở mục Tài liệu (services/practiceLibrary.ts) ----------
+// Cột chưa có (chưa chạy supabase/practice_library.sql) thì ném lỗi, phía gọi báo cách bật.
+export async function loadPracticeEdits(): Promise<unknown> {
+  const { data, error } = await supabase.from('settings').select('practice_library').maybeSingle()
+  if (error) throw error
+  return data?.practice_library ?? null
+}
+
+export async function savePracticeEdits(userId: string, edits: unknown): Promise<void> {
+  const { error } = await supabase
+    .from('settings')
+    .upsert({ user_id: userId, practice_library: edits }, { onConflict: 'user_id' })
+  if (error) throw error
 }
 
 /** Các lần gọi AI trong 2 ngày qua, mới trước cũ sau; lâu không dùng thì chỉ lần cuối cùng */

@@ -3,7 +3,7 @@ import Icon from '../Icon'
 import { PracticeForm } from './PracticeCards'
 import RichText from './RichText'
 import { answerKey, openTaskId, tasksOf } from '../../services/chatPractice'
-import VocabCards, { type SaveWord } from './VocabCards'
+import VocabCards, { type SaveProps, type SaveWord } from './VocabCards'
 import type { ChatMessage, PracticeTask } from '../../services/cloud/chatCloud'
 import type { FailedReply } from '../../services/chatStore'
 import type { Deck } from '../../services/cloud/CloudApiClient'
@@ -16,8 +16,10 @@ const ERRORS: Record<string, string> = {
   unauthorized: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.',
   not_found: 'Cuộc trò chuyện này không còn nữa. Hãy tạo cuộc trò chuyện mới.',
   too_long: 'Tin nhắn quá dài.',
-  outdated: 'Hàm chat trên Supabase là bản cũ, chưa có phần luyện viết. Hãy dán lại file supabase/chat-dashboard.js.',
+  outdated: 'Hàm chat trên Supabase là bản cũ, chưa làm được bài này. Hãy dán lại file supabase/chat-dashboard.js.',
 }
+
+export const chatErrorText = (code?: string) => ERRORS[code ?? ''] ?? 'Trợ lý gặp lỗi, chưa trả lời được.'
 
 // Bôi chữ trong lúc chữ đang chạy vẫn giữ được, nên chỉ cuộn khi đang ở sát đáy
 const NEAR_BOTTOM = 80
@@ -79,8 +81,8 @@ export default function MessageList({
     if (el && pinned.current) el.scrollTop = el.scrollHeight
   }, [messages, streaming, failed])
   // Bài chấm dài hơn màn hình và ô viết lại nằm ngay trong đó: vừa chấm xong hay mở lại
-  // đều đọc từ điểm số, không nhảy xuống cuối
-  const reviewId = last?.data.practice?.kind === 'review' ? last.id : null
+  // đều đọc từ điểm số, không nhảy xuống cuối. Đề nhiều câu cũng vậy: bắt đầu từ câu đầu
+  const reviewId = last && (last.data.practice?.kind === 'review' || tasksOf(last).length > 1) ? last.id : null
   useLayoutEffect(() => {
     const el = scroller.current
     const card = reviewId ? document.getElementById(`msg-${reviewId}`) : null
@@ -106,6 +108,7 @@ export default function MessageList({
     setAway(!pinned.current)
   }
 
+  const saving: SaveProps = { decks, saved: savedWords, onSave: onSaveWord, onSaved: onSavedWord }
   const waiting = streaming === null && last?.role === 'user'
   const failure = waiting ? failed[last.id] : undefined
 
@@ -127,6 +130,8 @@ export default function MessageList({
                   <PracticeForm
                     review={m.data.practice?.kind === 'review' ? m.data.practice : undefined}
                     tasks={tasksOf(m)}
+                    messageId={m.id}
+                    saving={saving}
                     open={m.id === openId}
                     busy={streaming !== null || busyElsewhere}
                     answers={tasksOf(m).map((t) => answers[answerKey(m.id, t.no)] ?? '')}
@@ -139,14 +144,7 @@ export default function MessageList({
                 )}
                 {m.data.cut && <p className="chat-flag">Câu trả lời dừng ở đây vì quá dài. Nhắn “tiếp tục” để xem thêm.</p>}
                 {m.data.vocab && m.data.vocab.length > 0 && (
-                  <VocabCards
-                    items={m.data.vocab}
-                    messageId={m.id}
-                    decks={decks}
-                    saved={savedWords}
-                    onSave={onSaveWord}
-                    onSaved={onSavedWord}
-                  />
+                  <VocabCards items={m.data.vocab} messageId={m.id} {...saving} />
                 )}
                 <div className="chat-actions">
                   {m.data.stopped && <span className="chat-flag">Đã dừng</span>}
@@ -181,7 +179,7 @@ export default function MessageList({
                 <Icon name="alert" />
                 <span>
                   {failure
-                    ? (ERRORS[failure.code] ?? 'Trợ lý gặp lỗi, chưa trả lời được.')
+                    ? chatErrorText(failure.code)
                     : 'Tin này chưa có câu trả lời.'}
                 </span>
                 {!['no_access', 'not_found', 'too_long', 'outdated'].includes(failure?.code ?? '') && (

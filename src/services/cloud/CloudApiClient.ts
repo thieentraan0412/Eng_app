@@ -1,6 +1,7 @@
 import { supabase } from './supabaseClient'
 import type { Session, User } from '@supabase/supabase-js'
 import { nextSrs, type Rating } from '../srs'
+import { isMissingSchema } from './cloudError'
 
 // ============================================================
 // CloudApiClient — điểm truy cập duy nhất tới dữ liệu Cloud.
@@ -27,6 +28,7 @@ export interface Card {
   example: string | null
   collocation: string | null
   pattern: string | null
+  synonyms?: string | null // thiếu hẳn khi DB chưa chạy add_card_synonyms.sql
   pos: string | null
   srs_interval: number
   srs_ease: number
@@ -41,6 +43,7 @@ export interface NewCard {
   example?: string
   collocation?: string
   pattern?: string
+  synonyms?: string // mỗi dòng một từ: "glad: vui". Khi sửa thẻ: bỏ trống khoá này = giữ nguyên
   pos?: string
 }
 
@@ -215,22 +218,7 @@ export interface StatsDelta {
   quizzes?: number
 }
 
-// Tỷ lệ nhớ (retention) tính từ review_logs trong N ngày
-export interface Retention {
-  total: number // tổng lượt ôn
-  kept: number // lượt KHÔNG bấm "Lại" (again)
-  rate: number // kept / total (0..1); 0 khi chưa có lượt nào
-  byRating: Record<Rating, number>
-}
-
-// Số thẻ đến hạn theo từng ngày (dự báo lịch ôn)
-export interface DueBucket {
-  date: string // YYYY-MM-DD; '' = đã quá hạn (gộp)
-  label: string // nhãn hiển thị (Quá hạn / Hôm nay / T4…)
-  count: number
-}
-
-// Thống kê 1 bộ từ cho trang Thống kê
+// Thống kê 1 bộ từ
 export interface DeckStat {
   deck_id: string
   name: string
@@ -471,6 +459,13 @@ export const CloudApi = {
     return data as Card[]
   },
 
+  // DB đã có cột synonyms chưa (supabase/add_card_synonyms.sql)? Chỉ trả false khi chắc
+  // chắn thiếu cột; mất mạng thì coi như có.
+  async hasSynonymsColumn(): Promise<boolean> {
+    const { error } = await supabase.from('cards').select('synonyms').limit(1)
+    return !isMissingSchema(error, 'synonyms')
+  },
+
   async createCard(deckId: string, card: NewCard): Promise<Card> {
     const user = await this.currentUser()
     if (!user) throw new Error('Chưa đăng nhập')
@@ -485,6 +480,8 @@ export const CloudApi = {
         example: card.example ?? null,
         collocation: card.collocation ?? null,
         pattern: card.pattern ?? null,
+        // Chỉ gửi khi có: DB chưa thêm cột này vẫn phải lưu được từ
+        ...(card.synonyms ? { synonyms: card.synonyms } : {}),
         pos: card.pos ?? null,
       })
       .select()
@@ -504,6 +501,7 @@ export const CloudApi = {
         example: fields.example ?? null,
         collocation: fields.collocation ?? null,
         pattern: fields.pattern ?? null,
+        ...(fields.synonyms !== undefined ? { synonyms: fields.synonyms || null } : {}),
         pos: fields.pos ?? null,
         updated_at: new Date().toISOString(),
       })
@@ -1322,55 +1320,6 @@ export const CloudApi = {
       )
     }
     return result
-  },
-
-  // Tỷ lệ nhớ (retention) từ review_logs trong `days` ngày gần nhất:
-  // % lượt ôn KHÔNG bấm "Lại" (again) — càng cao càng nhớ tốt.
-  async retention(days = 30): Promise<Retention> {
-    const fromDate = localDay(-(days - 1))
-    const { data, error } = await supabase
-      .from('review_logs')
-      .select('rating')
-      .gte('reviewed_at', fromDate)
-    if (error) throw error
-
-    const byRating: Record<Rating, number> = { again: 0, hard: 0, good: 0, easy: 0 }
-    for (const r of (data ?? []) as { rating: Rating }[]) {
-      if (r.rating in byRating) byRating[r.rating]++
-    }
-    const total = byRating.again + byRating.hard + byRating.good + byRating.easy
-    const kept = total - byRating.again
-    return { total, kept, rate: total ? kept / total : 0, byRating }
-  },
-
-  // Dự báo số thẻ đến hạn từng ngày trong `days` ngày tới (+ gộp phần quá hạn).
-  async dueForecast(days = 7): Promise<DueBucket[]> {
-    const todayStr = today()
-    const untilStr = localDay(days - 1)
-    const { data, error } = await supabase
-      .from('cards')
-      .select('srs_due_date')
-      .is('deleted_at', null)
-      .lte('srs_due_date', untilStr)
-    if (error) throw error
-
-    const counts = new Map<string, number>()
-    let overdue = 0
-    for (const r of (data ?? []) as { srs_due_date: string }[]) {
-      if (r.srs_due_date < todayStr) overdue++
-      else counts.set(r.srs_due_date, (counts.get(r.srs_due_date) ?? 0) + 1)
-    }
-
-    const WD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']
-    const buckets: DueBucket[] = [{ date: '', label: 'Quá hạn', count: overdue }]
-    for (let i = 0; i < days; i++) {
-      const key = localDay(i)
-      const d = new Date()
-      d.setDate(d.getDate() + i)
-      const label = i === 0 ? 'Hôm nay' : i === 1 ? 'Mai' : WD[d.getDay()]
-      buckets.push({ date: key, label, count: counts.get(key) ?? 0 })
-    }
-    return buckets
   },
 
   // Thống kê theo từng bộ từ: tổng thẻ / đã ôn ≥1 lần / đến hạn hôm nay.

@@ -7,31 +7,38 @@ import type { VocabItem } from '../../services/cloud/chatCloud'
 
 export type SaveWord = (item: VocabItem, deckId?: string) => Promise<void>
 
-// Từ trợ lý gợi ý. Từ loại và nghĩa do AI viết nên luôn cho sửa trước khi lưu.
-export default function VocabCards({
-  items,
-  messageId,
-  decks,
-  saved,
-  onSave,
-  onSaved,
-}: {
-  items: VocabItem[]
-  messageId: string
+/** Phần cần để lưu từ, giống nhau ở mọi tin */
+export interface SaveProps {
   decks: Deck[]
   saved: Record<string, true>
   onSave: SaveWord
   onSaved: (key: string) => void
+}
+
+// Từ trợ lý gợi ý. Từ loại và nghĩa do AI viết nên luôn cho sửa trước khi lưu.
+export default function VocabCards({
+  items,
+  messageId,
+  hint = false,
+  decks,
+  saved,
+  onSave,
+  onSaved,
+}: SaveProps & {
+  items: VocabItem[]
+  messageId: string
+  hint?: boolean // gợi ý cho câu cần dịch: cụm tiếng Việt đứng trước
 }) {
   const [open, setOpen] = useState<number | null>(null)
   return (
     <div className="chat-vocab">
-      <h3>Từ nên học</h3>
-      <ul>
+      {!hint && <h3>Từ nên học</h3>}
+      <ul aria-label={hint ? 'Gợi ý từ khó' : undefined}>
         {items.map((item, i) => {
-          const key = `${messageId}:${i}`
+          // Câu viết lại mang theo gợi ý cũ sang tin mới: nhớ theo chính từ đó để khỏi lưu trùng
+          const key = hint ? `hint:${item.word}:${item.meaning}` : `${messageId}:${i}`
           return (
-            <li key={key}>
+            <li key={i}>
               {open === i ? (
                 <SaveForm
                   item={item}
@@ -47,9 +54,10 @@ export default function VocabCards({
                 <div className="chat-word">
                   <div>
                     <p>
+                      {hint && `${item.meaning} → `}
                       <b lang="en">{item.word}</b>
                       {item.pos && <i>{item.pos}</i>}
-                      <span>{item.meaning}</span>
+                      {!hint && <span>{item.meaning}</span>}
                     </p>
                     {item.example && (
                       <p className="chat-word-ex" lang="en">

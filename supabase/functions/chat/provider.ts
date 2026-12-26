@@ -8,12 +8,16 @@ export interface Provider {
   extra: Record<string, unknown>
 }
 
-/** Cấu hình cho bài chấm: câu trả lời là JSON, dài hơn tin thường */
-export const forGrading = (p: Provider): Provider => ({
+/** Cấu hình cho bài chấm: câu trả lời là JSON, dài hơn tin thường. 5400 là vừa sát mức 8.000 token/phút của Groq. */
+export const forGrading = (p: Provider, answers: number, schema: unknown): Provider => ({
   ...p,
-  // Groq không cho dùng chế độ JSON cùng lúc với chữ chạy dần
-  extra: { ...p.extra, max_tokens: 3000, ...(p.name === 'gemini' ? { response_format: { type: 'json_object' } } : {}) },
+  // Groq không cho ép khuôn JSON cùng lúc với chữ chạy dần
+  extra: { ...p.extra, max_tokens: answers > 2 ? 5400 : 3000, ...(p.name === 'gemini' ? { response_format: { type: 'json_schema', json_schema: { name: 'review', schema } } } : {}) },
 })
+
+/** Cấu hình khi ra nhiều câu một lượt: phần suy nghĩ của Groq cũng tính vào độ dài, 1200 dễ bị cắt */
+export const forSentences = (p: Provider, count: number): Provider =>
+  count === 1 ? p : { ...p, extra: { ...p.extra, max_tokens: count > 5 ? 4500 : 2500 } }
 
 export interface ChatTurn {
   role: 'system' | 'user' | 'assistant'
