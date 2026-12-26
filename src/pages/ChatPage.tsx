@@ -93,9 +93,10 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
   }
 
   const studyOpen = lessonOpen && lesson !== null
+  const learning = lesson !== null && !lesson.done
   /** Đang học dở thì học tiếp, không thì mở bảng chọn bộ từ */
   const openStudy = () => {
-    if (lesson?.page.length) setLessonOpen(true)
+    if (learning) setLessonOpen(true)
     else newLesson()
   }
   const newLesson = () => {
@@ -239,8 +240,8 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
                   <button type="button" className="chat-start" onClick={openStudy}>
                     <Icon name="stack" />
                     <span>
-                      <b>{lesson?.page.length ? 'Học tiếp từ vựng' : 'Học từ vựng'}</b>
-                      {lesson?.page.length
+                      <b>{learning ? 'Học tiếp từ vựng' : 'Học từ vựng'}</b>
+                      {learning
                         ? `Bộ ${lesson.deckName}, còn ${wordsLeft(lesson)} từ chưa xong.`
                         : 'Chọn bộ từ, rồi nghe chép từ, hoặc nhìn nghĩa viết từ và đặt câu cho trợ lý chấm.'}
                     </span>

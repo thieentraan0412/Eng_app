@@ -3,7 +3,7 @@ import Icon from '../Icon'
 import { PickButton, TickList, flip } from './Picker'
 import { CloudApi, type Card, type Deck } from '../../services/cloud/CloudApiClient'
 import {
-  MAX_AT_ONCE, STUDY_KINDS, aiCallsIn, atOnceOf, canStudy, kindReady, loadStudySetup, saveStudySetup,
+  MAX_PER_LIST, STUDY_KINDS, aiCallsIn, perListOf, canStudy, kindReady, loadStudySetup, saveStudySetup,
   type StudyChoice,
 } from '../../services/vocabStudy'
 import '../../styles/chatstudy.css'
@@ -16,7 +16,7 @@ const joinNames = (names: string[]) =>
     ? `${names.slice(0, 2).join(', ')} và ${names.length - 2} bộ khác`
     : [names.slice(0, -1).join(', '), names.at(-1)].filter(Boolean).join(' và ')
 
-/** Bảng chọn các bộ từ, kiểu bài, từ muốn học (mặc định mọi từ trong bộ) và số từ mỗi nhóm, nằm ngay trên ô nhắn tin */
+/** Bảng chọn các bộ từ, kiểu bài, từ muốn học (mặc định mọi từ trong bộ) và số từ mỗi danh sách, nằm ngay trên ô nhắn tin */
 export default function StudySetup({
   onStart,
   onClose,
@@ -32,7 +32,7 @@ export default function StudySetup({
   const [failed, setFailed] = useState(false)
   const [reload, setReload] = useState(0)
   const [kinds, setKinds] = useState(saved.kinds)
-  const [atOnce, setAtOnce] = useState(String(saved.atOnce)) // chữ đang gõ, có thể tạm để trống
+  const [perList, setPerList] = useState(String(saved.perList)) // chữ đang gõ, có thể tạm để trống
   const [open, setOpen] = useState<'decks' | 'kinds' | 'words' | null>(null) // danh sách đang mở
   const [query, setQuery] = useState('')
 
@@ -105,7 +105,7 @@ export default function StudySetup({
   const chosen = (cards ?? []).filter((c) => !off.has(c.id) && canStudy(c, kinds))
   const noMeaning = (cards ?? []).filter((c) => !canStudy(c, kinds)).length
   const allPicked = usable.length > 0 && usable.every((c) => !off.has(c.id))
-  const aiCalls = aiCallsIn(kinds, chosen.length)
+  const aiCalls = aiCallsIn(kinds, chosen.length, perListOf(perList))
 
   const toggleAll = () => {
     const next = new Set(off)
@@ -147,7 +147,7 @@ export default function StudySetup({
       onSubmit={(e) => {
         e.preventDefault()
         if (!chosen.length) return
-        const choice = { deckIds: chosenDecks.map((d) => d.id), kinds, atOnce: atOnceOf(atOnce) }
+        const choice = { deckIds: chosenDecks.map((d) => d.id), kinds, perList: perListOf(perList) }
         saveStudySetup(choice)
         onStart(joinNames(chosenDecks.map((d) => d.name)), chosen, choice)
       }}
@@ -191,10 +191,10 @@ export default function StudySetup({
             type="number"
             inputMode="numeric"
             min={1}
-            max={MAX_AT_ONCE}
-            value={atOnce}
-            onChange={(e) => setAtOnce(e.target.value)}
-            onBlur={() => setAtOnce(String(atOnceOf(atOnce)))}
+            max={MAX_PER_LIST}
+            value={perList}
+            onChange={(e) => setPerList(e.target.value)}
+            onBlur={() => setPerList(String(perListOf(perList)))}
           />
         </label>
       </div>

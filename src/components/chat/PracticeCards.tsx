@@ -3,8 +3,8 @@ import VocabCards, { type SaveProps } from './VocabCards'
 import { listNos } from '../../services/chatPractice'
 import type { PracticeResult, PracticeReview, PracticeTask } from '../../services/cloud/chatCloud'
 
-const tone = (r: PracticeResult) => (r.passed ? 'is-ok' : r.score >= 5 ? 'is-warn' : 'is-bad')
-const verdict = (r: PracticeResult) => (r.passed ? 'Đạt' : r.score >= 5 ? 'Gần đạt' : 'Chưa đạt')
+export const tone = (r: PracticeResult) => (r.passed ? 'is-ok' : r.score >= 5 ? 'is-warn' : 'is-bad')
+export const verdict = (r: PracticeResult) => (r.passed ? 'Đạt' : r.score >= 5 ? 'Gần đạt' : 'Chưa đạt')
 
 interface Piece {
   text: string
@@ -49,7 +49,7 @@ const pieces = (list: Piece[]) =>
   ))
 
 /** Một lỗi: cụm sai → cụm đúng, lời giải thích ở dòng dưới */
-function FixItem({ from, to, why }: { from: string; to: string; why: string }) {
+export function FixItem({ from, to, why }: { from: string; to: string; why: string }) {
   const diff = diffWords(from, to)
   return (
     <li>
@@ -77,7 +77,7 @@ function FixItem({ from, to, why }: { from: string; to: string; why: string }) {
 }
 
 /** Cụm đáng chú ý trong câu (điểm tốt, chỗ được nâng cấp) kèm lý do */
-function NoteList({ notes, className }: { notes: { text: string; why: string }[]; className: string }) {
+export function NoteList({ notes, className }: { notes: { text: string; why: string }[]; className: string }) {
   return (
     <ul className={`chat-marks ${className}`}>
       {notes.map((n, i) => (
@@ -89,6 +89,69 @@ function NoteList({ notes, className }: { notes: { text: string; why: string }[]
         </li>
       ))}
     </ul>
+  )
+}
+
+/** Phân tích một câu đã chấm. Đủ rộng: các bản của câu xếp chồng bên trái để so với nhau, nhận xét bên phải */
+export function GradedSentence({ result: r }: { result: PracticeResult }) {
+  return (
+    <div className="chat-grade">
+      <div>
+        <h4>Câu của bạn</h4>
+        <blockquote lang="en">{r.answer}</blockquote>
+      </div>
+      {r.fixes.length + r.good.length > 0 && (
+        <div className="chat-grade-notes">
+          {r.fixes.length > 0 && (
+            <>
+              <h4>Điểm cần sửa</h4>
+              <ul className="chat-marks">
+                {r.fixes.map((f, i) => (
+                  <FixItem key={i} {...f} />
+                ))}
+              </ul>
+            </>
+          )}
+          {r.good.length > 0 && (
+            <>
+              <h4>Điểm tốt</h4>
+              <NoteList notes={r.good} className="is-good" />
+            </>
+          )}
+        </div>
+      )}
+      {r.corrected && (
+        <div>
+          <h4>Câu hoàn chỉnh</h4>
+          <blockquote lang="en">{r.corrected}</blockquote>
+        </div>
+      )}
+      <div>
+        <h4>Nâng cấp câu này</h4>
+        <blockquote lang="en" className="is-better">
+          {r.better}
+        </blockquote>
+        {r.betterNotes.length > 0 && <NoteList notes={r.betterNotes} className="is-upgrade" />}
+      </div>
+    </div>
+  )
+}
+
+export function StructureList({ structures }: { structures: PracticeReview['structures'] }) {
+  return (
+    <ol className="chat-structures">
+      {structures.map((s, i) => (
+        <li key={i}>
+          <b lang="en">{s.name}</b>
+          <p>{s.meaning}</p>
+          <ul lang="en">
+            {s.examples.map((e, k) => (
+              <li key={k}>{e}</li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ol>
   )
 }
 
@@ -116,46 +179,7 @@ function PracticeReviewCard({
               {r.comment && <p>{r.comment}</p>}
             </div>
           </div>
-          {/* Đủ rộng: các bản của câu xếp chồng bên trái để so với nhau, nhận xét bên phải */}
-          <div className="chat-grade">
-            <div>
-              <h4>Câu của bạn</h4>
-              <blockquote lang="en">{r.answer}</blockquote>
-            </div>
-            {r.fixes.length + r.good.length > 0 && (
-              <div className="chat-grade-notes">
-                {r.fixes.length > 0 && (
-                  <>
-                    <h4>Điểm cần sửa</h4>
-                    <ul className="chat-marks">
-                      {r.fixes.map((f, i) => (
-                        <FixItem key={i} {...f} />
-                      ))}
-                    </ul>
-                  </>
-                )}
-                {r.good.length > 0 && (
-                  <>
-                    <h4>Điểm tốt</h4>
-                    <NoteList notes={r.good} className="is-good" />
-                  </>
-                )}
-              </div>
-            )}
-            {r.corrected && (
-              <div>
-                <h4>Câu hoàn chỉnh</h4>
-                <blockquote lang="en">{r.corrected}</blockquote>
-              </div>
-            )}
-            <div>
-              <h4>Nâng cấp câu này</h4>
-              <blockquote lang="en" className="is-better">
-                {r.better}
-              </blockquote>
-              {r.betterNotes.length > 0 && <NoteList notes={r.betterNotes} className="is-upgrade" />}
-            </div>
-          </div>
+          <GradedSentence result={r} />
           {redoBox(r.no)}
         </section>
       ))}
@@ -163,19 +187,7 @@ function PracticeReviewCard({
       {review.structures.length > 0 && (
         <>
           <h2>2. Cấu trúc cần học</h2>
-          <ol className="chat-structures">
-            {review.structures.map((s, i) => (
-              <li key={i}>
-                <b lang="en">{s.name}</b>
-                <p>{s.meaning}</p>
-                <ul lang="en">
-                  {s.examples.map((e, k) => (
-                    <li key={k}>{e}</li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ol>
+          <StructureList structures={review.structures} />
         </>
       )}
       <div className="chat-next">

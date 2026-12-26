@@ -1,19 +1,19 @@
-import { useEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import Icon, { type IconName } from '../Icon'
-import RichText from './RichText'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import Icon from '../Icon'
 import { chatErrorText } from './MessageList'
+import { FixItem, GradedSentence, NoteList, StructureList, tone, verdict } from './PracticeCards'
+import { listNos } from '../../services/chatPractice'
 import type { Card } from '../../services/cloud/CloudApiClient'
 import { speak, stopSpeaking, ttsSupported } from '../../services/tts'
 import {
-  isDraft, isRight, letterMask, maxLetters, meaningOf, nextOpen, sentenceHints, study, wordHints, wordsLeft,
-  type HintId, type StudyCard, type StudyHint, type StudyResult, type StudySentence, type StudySession,
+  activeTasks, letterMask, maxLetters, meaningOf, sentenceHints, sentenceOf, study, unfinished, wordHints, wordsLeft,
+  type HintId, type StudyGrade, type StudyHint, type StudyResult, type StudySession, type StudyTask,
 } from '../../services/vocabStudy'
 import '../../styles/chatstudy.css'
 
 const SLOW = 0.6
-const autoSpeak = () => localStorage.getItem('fc_autospeak') !== '0'
 
-/** Một lượt học từ vựng: từng nhóm từ, mỗi lúc mở một từ → kết quả. Chọn từ ở StudySetup */
+/** Một lượt học từ vựng: từng danh sách từ, nộp một lần, chấm xong ra danh sách kế. Chọn từ ở StudySetup */
 export default function VocabStudy({
   session,
   onNew,
@@ -25,94 +25,100 @@ export default function VocabStudy({
   onOpenThread: (threadId: string) => void // xem lại các câu đã được chấm
   onLeave: () => void
 }) {
+  const scroller = useRef<HTMLDivElement>(null)
+  // Danh sách mới, bài chấm mới: đọc từ đầu
+  useLayoutEffect(() => scroller.current?.scrollTo(0, 0), [session.round, session.done])
+  useEffect(() => stopSpeaking, [])
   return (
     <div className="chat-scrollwrap">
-      <div className="chat-scroll">
-        {session.page.length ? (
-          <Page key={session.step} session={session} />
-        ) : (
+      <div className="chat-scroll" ref={scroller}>
+        {session.done ? (
           <Summary session={session} onNew={onNew} onOpenThread={onOpenThread} onLeave={onLeave} />
+        ) : (
+          <Lesson key={session.round} session={session} />
         )}
       </div>
     </div>
   )
 }
 
-type StepState = 'new' | 'draft' | 'grading' | 'error' | 'ok' | 'again'
-const STEP: Record<StepState, { label: string; icon?: IconName }> = {
-  new: { label: 'chưa làm' },
-  draft: { label: 'đang viết dở' },
-  grading: { label: 'đang chấm' },
-  error: { label: 'chưa chấm được', icon: 'alert' },
-  ok: { label: 'xong', icon: 'check' },
-  again: { label: 'xong, sẽ gặp lại', icon: 'repeat' },
-}
-function stepState(item: StudyCard): StepState {
-  const { solved, missed, grading, error, typed } = item.turn
-  if (solved) return missed ? 'again' : 'ok'
-  if (grading) return 'grading'
-  if (error) return 'error'
-  return typed || isDraft(item) ? 'draft' : 'new'
-}
-
-/** Một nhóm từ: dải số để qua lại, bên dưới là từ đang mở */
-function Page({ session }: { session: StudySession }) {
-  const { page, current, total, atOnce, sentences } = session
-  const item = page[current]
-  const { card, kind, writing, turn } = item
+/** Lời chấm của danh sách vừa nộp (nếu có), rồi danh sách cần làm. Trình bày như PracticeForm bên Luyện viết câu */
+function Lesson({ session }: { session: StudySession }) {
+  const { total, grades, structures, tasks, queue, perList, grading, error, composeError } = session
+  const formRef = useRef<HTMLDivElement>(null)
+  const heard = useRef(new Set<number>()) // các bài nghe đã đọc lần đầu
+  const active = activeTasks(session)
+  const missing = unfinished(session)
   const left = wordsLeft(session)
-  const open = nextOpen(session)
-  const waiting = page.some((c) => c.turn.grading) // còn câu đang chấm thì chưa sang nhóm sau
-  const last = open < 0 && !waiting && turn.solved // cả nhóm đã xong
-  const drafts = page.filter(isDraft).length
-  const rootRef = useRef<HTMLElement>(null)
-  const wordRef = useRef<HTMLInputElement>(null)
-  const sentenceRef = useRef<HTMLTextAreaElement>(null)
-  const nextRef = useRef<HTMLButtonElement>(null)
-  const heard = useRef(new Set<number>())
+  const fresh = tasks.filter((t) => !t.redo)
+  const lost = active.some((t) => t.askSentence && session.sentences[t.card.id] === 'failed')
 
-  useEffect(() => stopSpeaking, [])
-  // Bài nghe: đọc khi mở từ đó lần đầu. Lùi một nhịp để không đọc hai lần khi component gắn lại.
+  /** Đưa con trỏ tới ô trống kế tiếp, hết thì vòng lại từ đầu. false = đã viết đủ */
+  const toEmptyBox = (from?: HTMLElement) => {
+    const boxes = [...(formRef.current?.querySelectorAll<HTMLInputElement>('.vlist-fields :is(input, textarea)') ?? [])]
+    const at = boxes.indexOf(from as HTMLInputElement) + 1
+    const empty = [...boxes.slice(at), ...boxes.slice(0, at)].find((b) => !b.value.trim())
+    empty?.focus()
+    return Boolean(empty)
+  }
+  // Danh sách đầu tiên thì gõ được ngay. Có lời chấm thì để người học đọc trước
   useEffect(() => {
-    rootRef.current?.parentElement?.scrollTo(0, 0)
-    if (kind !== 'listen' || heard.current.has(current)) return
-    const timer = window.setTimeout(() => {
-      heard.current.add(current)
-      speak(card.word)
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [current, kind, card.word])
+    if (!grades.length && !document.activeElement?.matches('input, textarea')) toEmptyBox()
+  }, [grades.length])
 
-  // Con trỏ luôn ở chỗ cần dùng tiếp: ô gõ từ, ô viết câu, rồi nút sang từ sau
-  const answering = !turn.solved && !turn.grading
-  useEffect(() => {
-    const now = document.activeElement
-    if (now?.matches('input, textarea') && !rootRef.current?.contains(now)) return // đang gõ ở chỗ khác
-    if (answering) return (turn.typed ? sentenceRef : wordRef).current?.focus()
-    nextRef.current?.focus({ preventScroll: true })
-    rootRef.current?.querySelector('.vstudy-sentence')?.scrollIntoView({ block: 'nearest' }) // chỗ lời chấm hiện ra
-  }, [current, turn.typed, turn.solved, answering, last])
-
-  const submit = (e: FormEvent) => {
+  const onEnter = (e: KeyboardEvent<HTMLElement>) => {
+    // Enter: sang ô còn trống, đủ hết thì nộp. Bộ gõ đang ghép chữ thì để yên.
+    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
     e.preventDefault()
-    if (!answering) return
-    if (!turn.typed && kind === 'listen' && !turn.text.trim()) return speak(card.word) // Enter lúc ô trống: nghe lại
-    if (study.submit(current)) {
-      if (!turn.typed && kind === 'vi' && autoSpeak()) speak(card.word) // gõ đúng thì đọc từ vừa gõ
-      return
-    }
-    if (!turn.typed && kind === 'listen') speak(card.word, SLOW)
-    ;(turn.typed ? sentenceRef : wordRef).current?.focus() // có thể đang bấm từ ô kia
+    if (!toEmptyBox(e.currentTarget)) void study.submit()
   }
 
-  const forward = last
-    ? { label: left === 0 ? 'Xem kết quả' : left === 1 || atOnce === 1 ? 'Từ tiếp theo' : `${Math.min(left, atOnce)} từ tiếp theo`, go: () => study.next() }
-    : answering || open < 0
-      ? { label: 'Từ sau', go: () => study.go(current + 1) }
-      : { label: 'Từ tiếp theo', go: () => study.go(open) }
+  const foot = (
+    <>
+      {error && !grading && (
+        <div className="chat-fail vlist-fail" role="alert">
+          <Icon name="alert" />
+          <span>{chatErrorText(error)} Bài của bạn vẫn còn đây.</span>
+          <button type="button" className="btn small" onClick={() => study.skipGrading()}>
+            Bỏ qua phần chấm câu
+          </button>
+        </div>
+      )}
+      <div className="chat-task-foot">
+        {grading ? (
+          <>
+            <Waiting>Đang chấm bài và soạn câu tiếp theo…</Waiting>
+            <button type="button" className="btn small" onClick={() => study.stop()}>
+              Dừng chấm
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn primary" disabled={missing.length > 0} onClick={() => void study.submit()}>
+            {active.length > 2 ? `Nộp cả ${active.length} từ`
+              : active.length === 2 ? 'Nộp cả hai từ'
+                : active.length ? 'Nộp bài'
+                  : queue.length ? `${Math.min(queue.length, perList)} từ tiếp theo` : 'Xem kết quả'}
+          </button>
+        )}
+        <span role="status">
+          {missing.length > 0 && (
+            <button type="button" onClick={() => toEmptyBox()} title="Tới ô chưa làm">
+              Còn từ {listNos(missing)} chưa làm xong
+            </button>
+          )}
+        </span>
+      </div>
+    </>
+  )
+  const card = (t: StudyTask) => (
+    <div className="chat-task" key={t.no}>
+      <TaskCard task={t} session={session} heard={heard.current} onEnter={onEnter} />
+      {t === tasks.at(-1) && foot}
+    </div>
+  )
 
   return (
-    <section ref={rootRef} className="vstudy" aria-label="Bài học từ vựng">
+    <section className="chat-column" aria-label="Bài học từ vựng">
       <div className="vstudy-progress">
         <span>
           Xong {total - left}/{total} từ
@@ -122,289 +128,270 @@ function Page({ session }: { session: StudySession }) {
           Kết thúc lượt
         </button>
       </div>
-
-      {page.length > 1 && (
-        <ol className={page.length > 8 ? 'vstudy-steps' : 'vstudy-steps is-linked'} aria-label="Các từ trong nhóm">
-          {page.map((c, i) => {
-            const state = stepState(c)
-            const { label, icon } = STEP[state]
-            return (
-              <li key={c.card.id}>
-                <button
-                  type="button"
-                  className={`is-${state}`}
-                  aria-current={i === current ? 'step' : undefined}
-                  aria-label={`Từ ${i + 1}, ${label}`}
-                  title={`Từ ${i + 1}, ${label}`}
-                  onClick={() => study.go(i)}
-                >
-                  {icon ? <Icon name={icon} /> : i + 1}
-                </button>
-              </li>
-            )
-          })}
-        </ol>
-      )}
-
-      <form className="vstudy-card" onSubmit={submit} key={current}>
-        <h2>
-          {page.length > 1 && `Từ ${current + 1}/${page.length} · `}
-          {kind === 'listen' ? 'Nghe chép từ' : 'Viết từ'}
-        </h2>
-
-        <div className="vstudy-word-part">
-          {kind === 'vi' ? (
-            <p className="vstudy-ask">
-              <Meaning card={card} />
-            </p>
-          ) : (
-            !turn.typed && (
-              <div className="vstudy-say">
-                <button type="button" className="vstudy-play" onClick={() => speak(card.word)} aria-label="Nghe lại" title="Nghe lại">
-                  <Icon name="speak" />
-                </button>
-                <button type="button" className="btn small" onClick={() => speak(card.word, SLOW)}>
-                  Nghe chậm
-                </button>
-              </div>
-            )
-          )}
-
-          {turn.typed ? (
-            <>
-              <div className="vstudy-answer">
-                <strong lang="en">{card.word}</strong>
-                {card.phonetic && <span>{card.phonetic}</span>}
-                <Speak text={card.word} label={`Nghe từ ${card.word}`} />
-              </div>
-              {kind === 'listen' && card.meaning && (
-                <p className="vstudy-sub">
-                  <Meaning card={card} />
-                </p>
-              )}
-              <p className={turn.missed ? 'vstudy-verdict' : 'vstudy-verdict is-ok'} role="status">
-                <Icon name={turn.missed ? 'repeat' : 'check'} />
-                {isRight(card, turn.text) ? 'Đúng rồi.' : 'Đáp án đây.'}
-                {turn.missed && ' Từ này sẽ quay lại để bạn gõ thêm lần nữa.'}
-              </p>
-            </>
-          ) : (
-            <div className="vstudy-type">
-              <label htmlFor="vstudy-word">{kind === 'listen' ? 'Từ bạn nghe được' : 'Từ tiếng Anh'}</label>
-              {turn.opened.includes('letters') && <Letters item={item} />}
-              <input
-                {...ENGLISH}
-                ref={wordRef}
-                id="vstudy-word"
-                type="text"
-                value={turn.text}
-                maxLength={200}
-                aria-invalid={turn.note !== ''}
-                aria-describedby="vstudy-note"
-                onChange={(e) => study.type(current, e.target.value)}
-                onKeyDown={(e) => {
-                  if (kind !== 'listen' || !e.ctrlKey || e.code !== 'Space') return
-                  e.preventDefault()
-                  speak(card.word)
-                }}
-              />
-              <p id="vstudy-note" className="vstudy-status" role="status">
-                {turn.note}
-              </p>
+      <div className="chat-msg" ref={formRef} role="group" aria-label="Danh sách từ">
+        {grades.length > 0 && (
+          <div className="chat-review">
+            <h2>1. Chấm điểm</h2>
+            {grades.map((g) => (
+              <section key={g.no}>
+                <Graded grade={g} />
+                {tasks.filter((t) => t.redo && t.no === g.no).map(card)}
+              </section>
+            ))}
+            {structures.length > 0 && (
+              <>
+                <h2>2. Cấu trúc cần học</h2>
+                <StructureList structures={structures} />
+              </>
+            )}
+            <div className="chat-next">
+              <h2>{structures.length > 0 ? 3 : 2}. Bài tập tiếp theo</h2>
+              <p>{nextLine(tasks)}</p>
             </div>
-          )}
-          <Hints
-            title={turn.typed ? 'Xem thêm về từ' : 'Gợi ý'}
-            hints={wordHints(item)}
-            opened={turn.opened}
-            lettersLeft={maxLetters(card) - turn.letters}
-            onOpen={(id) => {
-              study.hint(current, id)
-              if (id === 'sound' && kind === 'vi') speak(card.word)
-              if (!turn.typed) wordRef.current?.focus()
-            }}
-            answer={turn.typed ? undefined : { label: 'Xem đáp án', show: () => study.reveal(current) }}
-          />
-        </div>
-
-        {writing && (
-          <SentencePart
-            item={item}
-            i={current}
-            sentence={sentences[card.id]}
-            boxRef={sentenceRef}
-            onEnter={(e) => {
-              // Enter để nộp, Shift+Enter xuống dòng. Bộ gõ đang ghép chữ thì để yên
-              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
-              e.preventDefault()
-              submit(e)
-            }}
-          />
-        )}
-
-        <div className="vstudy-bar">
-          {page.length > 1 && (
-            <button type="button" className="btn vstudy-prev" disabled={current === 0} onClick={() => study.go(current - 1)}>
-              <Icon name="left" /> Từ trước
-            </button>
-          )}
-          <div className="vstudy-actions">
-            <Actions item={item} i={current} sentence={sentences[card.id]} />
           </div>
-          {(page.length > 1 || turn.solved) && (
-            <button
-              ref={nextRef}
-              type="button"
-              className={answering ? 'btn vstudy-next' : 'btn primary vstudy-next'}
-              disabled={!last && (answering || open < 0) && current === page.length - 1}
-              onClick={forward.go}
-            >
-              {forward.label} <Icon name="right" />
+        )}
+        {lost && (
+          <div className="chat-fail vlist-lost" role="alert">
+            <Icon name="alert" />
+            <span>Chưa soạn được câu tiếng Việt. {chatErrorText(composeError)} Bạn vẫn gõ từ và nộp được.</span>
+            <button type="button" className="btn small" disabled={grading} onClick={() => study.recompose()}>
+              Soạn lại
             </button>
-          )}
-        </div>
-      </form>
-
-      {drafts > 1 && (
-        <p className="vstudy-drafts">
-          {drafts} từ đã viết mà chưa nộp.
-          <button type="button" className="btn small" onClick={() => study.submitAll()}>
-            Nộp cả {drafts} từ
-          </button>
-        </p>
-      )}
+          </div>
+        )}
+        {fresh.map(card)}
+        {!tasks.length && foot}
+      </div>
     </section>
   )
 }
 
-const ENGLISH = { lang: 'en', spellCheck: false, autoComplete: 'off', autoCapitalize: 'off' }
+function nextLine(tasks: StudyTask[]): string {
+  const redo = tasks.filter((t) => t.redo)
+  const fresh = tasks.filter((t) => !t.redo)
+  if (!tasks.length) return 'Bạn đã làm hết các từ của lượt này.'
+  if (!redo.length) return `Bạn đã đạt. Làm tiếp từ ${listNos(fresh)}.`
+  if (!fresh.length) return `Từ ${listNos(redo)} chưa đạt: làm lại ở phần chấm bên trên.`
+  return `Từ ${listNos(redo)} chưa đạt: làm lại ở phần chấm bên trên, và làm thêm từ ${listNos(fresh)}.`
+}
 
-/** Các nút ở giữa chân thẻ, tùy đang làm tới đâu */
-function Actions({ item: { turn, writing }, i, sentence }: { item: StudyCard; i: number; sentence?: StudySentence | 'failed' }) {
-  if (turn.grading)
-    return (
-      <button type="button" className="btn" onClick={() => study.endWriting(i, 'skipped')}>
-        Bỏ qua, không chấm nữa
-      </button>
-    )
-  if (turn.solved)
-    return writing ? (
-      <button type="button" className="btn" onClick={() => study.rewrite(i)}>
-        {turn.wrote === 'graded' ? 'Viết lại câu này' : 'Tự viết câu này'}
-      </button>
-    ) : null
+/** Lời chấm một từ: phần gõ từ, rồi phần viết câu như bên Luyện viết câu */
+function Graded({ grade: { no, card, askWord, typed, right, revealed, sentence, ungraded } }: { grade: StudyGrade }) {
+  const { text } = meaningOf(card)
+  const color = sentence ? (right || !sentence.passed ? tone(sentence) : 'is-warn') : right ? 'is-ok' : 'is-bad'
   return (
     <>
-      <button type="submit" className="btn primary">
-        {!turn.typed ? 'Kiểm tra' : turn.error ? 'Chấm lại' : 'Nhờ trợ lý chấm'}
-      </button>
-      {turn.typed && (!sentence || sentence === 'failed') && (
-        <button type="button" className="btn" onClick={() => study.endWriting(i, 'skipped')}>
-          Bỏ qua câu này
-        </button>
+      <div className={`chat-score ${color}`}>
+        <strong>{sentence ? `${sentence.score.toLocaleString('vi-VN')}/10` : right ? 'Đúng' : 'Sai'}</strong>
+        <div>
+          <h3>
+            Từ {no} – <span lang="en">{card.word}</span>
+            <Speak text={card.word} label={`Nghe từ ${card.word}`} />
+            <span className="chat-chip">{!right ? 'Chưa nhớ từ' : sentence ? verdict(sentence) : 'Đạt'}</span>
+          </h3>
+          {sentence?.comment && <p>{sentence.comment}</p>}
+        </div>
+      </div>
+      {askWord && (
+        <div className="vlist-word">
+          <h4>Từ của bạn</h4>
+          {right || revealed ? (
+            <NoteList
+              className={right ? 'is-good' : 'is-upgrade'}
+              notes={[{ text: card.word, why: [right ? 'Gõ đúng' : 'Bạn đã xem đáp án', text].filter(Boolean).join(' · ') }]}
+            />
+          ) : (
+            <ul className="chat-marks">
+              <FixItem from={typed} to={card.word} why={text} />
+            </ul>
+          )}
+        </div>
+      )}
+      {sentence ? (
+        <GradedSentence result={sentence} />
+      ) : (
+        ungraded && (
+          <div className="chat-grade">
+            <div>
+              <h4>Câu của bạn (chưa chấm)</h4>
+              <blockquote lang="en">{ungraded}</blockquote>
+            </div>
+          </div>
+        )
       )}
     </>
   )
 }
 
-/** Phần viết lại câu tiếng Việt bằng tiếng Anh, rồi xem lời chấm */
-function SentencePart({
-  item: { turn },
-  i,
-  sentence,
-  boxRef,
+const ENGLISH = { lang: 'en', spellCheck: false, autoComplete: 'off', autoCapitalize: 'off' }
+
+/** Một từ cần làm: đề bên trái, ô viết bên phải, gợi ý mở ra ở hàng dưới */
+function TaskCard({
+  task,
+  session,
+  heard,
   onEnter,
 }: {
-  item: StudyCard
-  i: number
-  sentence?: StudySentence | 'failed'
-  boxRef: RefObject<HTMLTextAreaElement>
-  onEnter: (e: KeyboardEvent) => void
+  task: StudyTask
+  session: StudySession
+  heard: Set<number>
+  onEnter: (e: KeyboardEvent<HTMLElement>) => void
 }) {
-  const given = sentence === 'failed' ? undefined : sentence
-  const answering = !turn.solved && !turn.grading
-  return (
-    <div className="vstudy-sentence">
-      {!given && !answering ? null : sentence === 'failed' ? (
-        <p className="vstudy-lost" role="status">
-          Chưa soạn được câu tiếng Việt. Bạn có thể tự đặt một câu với từ này.
-          <button type="button" className="btn small" onClick={() => study.recompose()}>
-            Soạn lại
+  const { no, card, kind, redo, askWord, askSentence, turn } = task
+  const id = useId()
+  const wordRef = useRef<HTMLInputElement>(null)
+  const sentenceRef = useRef<HTMLTextAreaElement>(null)
+  const [showHints, setShowHints] = useState(turn.opened.length > 0)
+  const busy = session.grading
+  const given = askSentence ? sentenceOf(session, task) : undefined
+  const failed = askSentence && session.sentences[card.id] === 'failed'
+  const listening = askWord && kind === 'listen'
+
+  const say = (rate?: number) => {
+    heard.add(no)
+    speak(card.word, rate)
+  }
+  const hint = (hintId: HintId) => {
+    study.hint(no, hintId)
+    if (hintId === 'sound' && kind === 'vi') speak(card.word)
+    ;(hintId === 'words' ? sentenceRef : wordRef).current?.focus()
+  }
+
+  const head = (
+    <div className="chat-task-head">
+      <h3 id={`${id}-name`}>
+        {!redo ? `Từ ${no}` : askWord ? `${askSentence ? 'Làm' : 'Gõ'} lại từ ${no}` : `Viết lại câu của từ ${no}`}
+      </h3>
+      {!redo && <span className="chat-chip">{kind === 'listen' ? 'Nghe chép từ' : 'Viết từ'}</span>}
+    </div>
+  )
+  if (turn.skipped)
+    return (
+      <>
+        {head}
+        <p className="vlist-skipped">
+          Đã bỏ qua từ này.
+          <button type="button" className="btn small" disabled={busy} onClick={() => study.skip(no, false)}>
+            Làm lại
           </button>
         </p>
-      ) : (
-        <>
-          <p className="vstudy-label" id="vstudy-task">
-            Viết lại câu này bằng tiếng Anh
-          </p>
-          {given ? <p className="vstudy-vi">{given.vi}</p> : <Waiting>Trợ lý đang soạn câu tiếng Việt…</Waiting>}
-        </>
-      )}
+      </>
+    )
 
-      {!answering ? (
-        <>
-          {turn.sentence.trim() && (
-            <div className="vstudy-mine">
-              <span>Câu của bạn</span>
-              <p lang="en">{turn.sentence}</p>
+  return (
+    <>
+      {head}
+      <div className="chat-task-card is-open vlist-card" role="group" aria-labelledby={`${id}-name`}>
+        <div>
+          {listening && (
+            <div className="vlist-say">
+              <button type="button" className="vstudy-play" onClick={() => say()} aria-label={`Nghe từ ${no}`} title="Nghe">
+                <Icon name="speak" />
+              </button>
+              <button type="button" className="btn small" onClick={() => say(SLOW)}>
+                Nghe chậm
+              </button>
             </div>
           )}
-          {given && turn.solved && (
-            <div className="vstudy-mine is-model">
-              <span>Câu mẫu</span>
-              <p lang="en">
-                {given.en.split('**').map((part, k) => (k % 2 ? <strong key={k}>{part}</strong> : part))}
-                <Speak text={given.en.replace(/\*\*/g, '')} label="Nghe câu mẫu" />
-              </p>
-            </div>
-          )}
-          {(turn.grading || turn.feedback) && (
-            <div className="vstudy-feedback" aria-busy={turn.grading}>
-              {turn.feedback ? <RichText text={turn.feedback} /> : <Waiting>Đang chấm câu của bạn…</Waiting>}
-            </div>
-          )}
-        </>
-      ) : (
-        <>
-          <textarea
-            {...ENGLISH}
-            ref={boxRef}
-            rows={2}
-            maxLength={400}
-            value={turn.sentence}
-            aria-label={given ? 'Câu tiếng Anh của bạn' : 'Câu của bạn với từ này'}
-            aria-describedby={given ? 'vstudy-task vstudy-note2' : 'vstudy-note2'}
-            aria-invalid={turn.typed && turn.note !== ''}
-            onChange={(e) => study.write(i, e.target.value)}
-            onKeyDown={onEnter}
-          />
-          {turn.typed && turn.note && (
-            <p id="vstudy-note2" className="vstudy-status" role="status">
-              {turn.note}
+          {askWord && kind === 'vi' && (
+            <p className="vlist-meaning">
+              <Meaning card={card} />
             </p>
           )}
+          {given && <p>{given.vi}</p>}
+          {askSentence && !given && !failed && <Waiting>Trợ lý đang soạn câu tiếng Việt…</Waiting>}
           {given && (
-            <Hints
-              title="Gợi ý câu"
-              hints={sentenceHints(given)}
-              opened={turn.opened}
-              onOpen={(id) => {
-                study.hint(i, id)
-                boxRef.current?.focus()
-              }}
-              // Câu mẫu có chứa từ đang luyện, nên gõ xong từ mới cho xem
-              answer={turn.typed ? { label: 'Xem câu mẫu', show: () => study.endWriting(i, 'shown') } : undefined}
-            />
+            <small>
+              Chủ đề: {given.topic}
+              {!askWord && (
+                <>
+                  {' '}
+                  · Từ: <b lang="en">{card.word}</b> ({meaningOf(card).text})
+                </>
+              )}
+            </small>
           )}
-          {turn.error && (
-            <div className="chat-fail" role="alert">
-              <Icon name="alert" />
-              <span>{chatErrorText(turn.error)} Câu của bạn vẫn còn đây.</span>
+          <div className="vlist-tools">
+            <button type="button" className="btn small" aria-expanded={showHints} onClick={() => setShowHints(!showHints)}>
+              {showHints ? 'Ẩn gợi ý' : 'Gợi ý'}
+            </button>
+            <button type="button" className="btn small" disabled={busy} onClick={() => study.skip(no, true)}>
+              Bỏ qua từ này
+            </button>
+          </div>
+        </div>
+
+        <div className="vlist-fields">
+          {askWord && (
+            <div>
+              {turn.revealed ? (
+                <>
+                  <span>Đáp án, từ này tính là chưa nhớ</span>
+                  <div className="vlist-answer">
+                    <strong lang="en">{card.word}</strong>
+                    {card.phonetic && <span>{card.phonetic}</span>}
+                    <Speak text={card.word} label={`Nghe từ ${card.word}`} />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <label htmlFor={`${id}-word`}>{listening ? 'Từ bạn nghe được' : 'Từ tiếng Anh'}</label>
+                  <input
+                    {...ENGLISH}
+                    ref={wordRef}
+                    id={`${id}-word`}
+                    type="text"
+                    maxLength={200}
+                    value={turn.text}
+                    readOnly={busy}
+                    onChange={(e) => study.type(no, e.target.value)}
+                    onFocus={() => listening && !heard.has(no) && say()} // tới bài nghe nào thì đọc bài đó một lần
+                    onKeyDown={(e) => {
+                      if (listening && e.ctrlKey && e.code === 'Space') {
+                        e.preventDefault()
+                        say()
+                      } else onEnter(e)
+                    }}
+                  />
+                </>
+              )}
             </div>
           )}
-        </>
-      )}
-    </div>
+          {askSentence && !failed && (
+            <div>
+              <label htmlFor={`${id}-sentence`}>Câu tiếng Anh</label>
+              <textarea
+                {...ENGLISH}
+                ref={sentenceRef}
+                id={`${id}-sentence`}
+                rows={2}
+                maxLength={380}
+                value={turn.sentence}
+                readOnly={busy}
+                onChange={(e) => study.write(no, e.target.value)}
+                onKeyDown={onEnter}
+              />
+            </div>
+          )}
+        </div>
+
+        {showHints && (
+          <div className="vlist-hints">
+            {askWord && turn.opened.includes('letters') && !turn.revealed && <Letters card={card} open={turn.letters} />}
+            <Hints
+              title={askWord ? 'Gợi ý từ' : 'Xem thêm về từ'}
+              hints={wordHints(task)}
+              opened={turn.opened}
+              busy={busy}
+              lettersLeft={maxLetters(card) - turn.letters}
+              onOpen={hint}
+              onAnswer={askWord && !turn.revealed ? () => study.reveal(no) : undefined}
+            />
+            {given && <Hints title="Gợi ý câu" hints={sentenceHints(given)} opened={turn.opened} busy={busy} onOpen={hint} />}
+          </div>
+        )}
+      </div>
+    </>
   )
 }
 
@@ -413,16 +400,18 @@ function Hints({
   title,
   hints,
   opened,
+  busy,
   lettersLeft = 0,
   onOpen,
-  answer,
+  onAnswer,
 }: {
   title: string
   hints: StudyHint[]
   opened: HintId[]
+  busy: boolean
   lettersLeft?: number
   onOpen: (id: HintId) => void
-  answer?: { label: string; show: () => void }
+  onAnswer?: () => void
 }) {
   if (!hints.length) return null
   const shown = hints.filter((h) => opened.includes(h.id) && h.lines.length > 0)
@@ -437,15 +426,15 @@ function Hints({
             key={id}
             type="button"
             aria-pressed={opened.includes(id)}
-            disabled={id === 'letters' && lettersLeft === 0}
+            disabled={busy || (id === 'letters' && lettersLeft === 0)}
             onClick={() => onOpen(id)}
           >
             {id === 'letters' && opened.includes(id) && lettersLeft > 0 ? 'Thêm một chữ' : label}
           </button>
         ))}
-        {answer && (
-          <button type="button" className="is-answer" onClick={answer.show}>
-            <Icon name="eye" /> {answer.label}
+        {onAnswer && (
+          <button type="button" className="is-answer" disabled={busy} onClick={onAnswer}>
+            <Icon name="eye" /> Xem đáp án
           </button>
         )}
       </div>
@@ -469,8 +458,8 @@ function Hints({
 const LISTED = new Set<HintId>(['phrases', 'synonyms', 'words']) // nhiều mục ngắn: xếp ngang
 
 /** Ô chữ của từ cần gõ, mở dần từng chữ */
-function Letters({ item: { card, turn } }: { item: StudyCard }) {
-  const parts = letterMask(card, turn.letters)
+function Letters({ card, open }: { card: Card; open: number }) {
+  const parts = letterMask(card, open)
   const count = parts.flat().length
   return (
     <p className="vstudy-letters" role="img" aria-label={`${count} chữ cái, đã mở: ${parts.flat().join('')}`}>
