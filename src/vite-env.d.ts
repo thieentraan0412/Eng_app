@@ -14,6 +14,8 @@ export interface SaveEntry {
   phonetic?: string
   pos?: string // từ loại người dùng đã chọn (n, v, adj…)
   synonyms?: string // từ đồng nghĩa lưu kèm, mỗi dòng một từ: "glad: vui"
+  collocation?: string // người dùng đã chọn, mỗi dòng một cụm; không có thì app tự lấy
+  pattern?: string
   deckId?: string // bộ từ người dùng chọn để lưu vào
 }
 

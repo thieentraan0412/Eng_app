@@ -11,7 +11,7 @@ import {
 import Icon from './Icon'
 import {
   translateWithGoogle,
-  translateWithMyMemory,
+  translateLines,
   translateSenses,
   groupSensesByPos,
   bareWord,
@@ -19,9 +19,10 @@ import {
   isAllProperNouns,
   hasVietnameseMarks,
   type PosSenses,
-  type SourceOutcome,
+  type TranslateOutcome,
 } from '../services/translation'
 import { lookupWordDetails, posLabelVi, type DictionaryPosGroup } from '../services/dictionaryDetails'
+import { lookupPhrases, patternsFor, type Pattern } from '../services/enrich'
 import { foldQuery } from '../services/docSearch'
 import { sortPos, splitPos, useMeaningPos, withPos } from '../services/meaningPos'
 import { quickDecks, rememberDeck } from '../services/recentDecks'
@@ -36,24 +37,25 @@ import '../styles/desktoptranslate.css'
 //   Biểu tượng: bôi chữ xong main chỉ hiện nút nhỏ cạnh con trỏ. Rê chuột vào
 //     là tải trước bản dịch; giữ 250ms hoặc bấm thì xin main mở thẻ.
 //   Thẻ nhiều nguồn, đều tra online: mỗi nguồn một khối gập/mở được, trạng thái riêng.
-//     Từ đơn: Google Dịch · MyMemory · Đồng nghĩa · Anh–Anh & ví dụ
-//     Câu/cụm: Google Dịch · MyMemory
+//     Từ đơn: Google Dịch · Đồng nghĩa · Collocation · Pattern
+//     Câu/cụm: Google Dịch
 //   Bấm một hay nhiều nghĩa để đổ vào ô "Nghĩa lưu" (kèm từ loại: "(v) áp đặt, bắt buộc"),
-//   bấm lại thì bỏ; câu dài chỉ chọn một bản dịch. Rồi Lưu vào bộ từ. Từ đồng nghĩa nào được chọn thì lưu chung trong thẻ của từ đó.
+//   bấm lại thì bỏ; câu dài chỉ chọn một bản dịch. Rồi Lưu vào bộ từ. Từ đồng nghĩa,
+//   collocation, pattern nào được chọn thì lưu chung trong thẻ của từ đó.
 // Mockup: EngMaster_Redesign/13-dich-nhanh
 // ============================================================
 
 const HOVER_OPEN_MS = 250
 const SECTIONS_KEY = 'desktop_translate_sections' // khối nào đang gập (nhớ giữa các lần)
 
-type Status = 'loading' | 'ok' | 'empty' | 'error' | 'nomeaning' | 'limit'
-type SourceId = 'google' | 'mymemory' | 'syn' | 'en'
+type Status = 'loading' | 'ok' | 'empty' | 'error' | 'nomeaning'
+type SourceId = 'google' | 'syn' | 'col' | 'pat'
 
 const SOURCE_META: Record<SourceId, { mark: string; name: string; tag: string }> = {
   google: { mark: 'G', name: 'Google Dịch', tag: 'online' },
-  mymemory: { mark: 'M', name: 'MyMemory', tag: 'online' },
   syn: { mark: '≈', name: 'Đồng nghĩa', tag: 'online' },
-  en: { mark: 'A', name: 'Anh–Anh & ví dụ', tag: 'online' },
+  col: { mark: 'C', name: 'Collocation', tag: 'online' },
+  pat: { mark: 'P', name: 'Pattern', tag: 'online' },
 }
 
 function readOpenMap(): Partial<Record<SourceId, boolean>> {
@@ -79,10 +81,10 @@ interface Translation {
 
 const LOADING: Translation = { status: 'loading' }
 
-function toTranslation(o: SourceOutcome): Translation {
+function toTranslation(o: TranslateOutcome): Translation {
   if (o.status === 'ok') return { status: 'ok', text: o.text, unchanged: o.unchanged }
   if (o.status === 'no-meaning') return { status: 'nomeaning' }
-  return { status: o.status === 'limit' ? 'limit' : 'error' }
+  return { status: 'error' }
 }
 
 // Tải các nguồn cho một đoạn chữ. active = false thì chưa gọi mạng (biểu tượng
@@ -93,25 +95,20 @@ function useSources(text: string, active: boolean) {
   const words = useMemo(() => text.trim().split(/\s+/).filter(Boolean), [text])
   const [attempt, setAttempt] = useState(0) // bấm "Thử lại" -> tải lại các nguồn online
   const [google, setGoogle] = useState<Translation>(LOADING)
-  const [mymemory, setMymemory] = useState<Translation>(LOADING)
   const [senses, setSenses] = useState<PosSenses[] | null>(null)
   const [details, setDetails] = useState<{ groups: DictionaryPosGroup[]; phonetic?: string } | null>(
     null,
   )
   const [synonyms, setSynonyms] = useState<SynonymGroup[] | null>() // undefined = đang tra, null = lỗi mạng
+  const [phrases, setPhrases] = useState<{ col: Pattern[]; pat: Pattern[] } | null>() // như synonyms
 
   useEffect(() => {
     if (!active) return
     let cancelled = false
     setGoogle(LOADING)
-    setMymemory(LOADING)
-    // Hai nguồn chạy song song, nguồn nào xong trước hiện trước
     translateWithGoogle(query)
       .then((o) => !cancelled && setGoogle(toTranslation(o)))
       .catch(() => !cancelled && setGoogle({ status: 'error' }))
-    translateWithMyMemory(query)
-      .then((o) => !cancelled && setMymemory(toTranslation(o)))
-      .catch(() => !cancelled && setMymemory({ status: 'error' }))
     return () => {
       cancelled = true
     }
@@ -124,6 +121,13 @@ function useSources(text: string, active: boolean) {
     setSenses(null)
     setDetails(null)
     setSynonyms(undefined)
+    setPhrases(undefined)
+    void (async () => {
+      const found = await lookupPhrases(word)
+      const vi = await translateLines(found?.collocations ?? []).catch(() => [])
+      if (!cancelled)
+        setPhrases(found && { col: found.collocations.map((text, i) => ({ text, vi: vi[i] })), pat: found.patterns })
+    })()
     void lookupSynonyms(word).then((list) => !cancelled && setSynonyms(list))
     translateSenses(word)
       .then((list) => !cancelled && setSenses(groupSensesByPos(list)))
@@ -136,16 +140,8 @@ function useSources(text: string, active: boolean) {
     }
   }, [active, kind, query, attempt])
 
-  // Anh–Anh chỉ dùng định nghĩa + ví dụ. Không có gì mà cả hai nguồn dịch cũng không
-  // với tới được thì là mất mạng, không phải "từ này không có định nghĩa".
+  // Từ điển Anh–Anh không hiện ra, chỉ dùng phiên âm và từ loại
   const enGroups = (details?.groups ?? []).filter((g) => g.usages.length > 0)
-  const enStatus: Status = !details
-    ? 'loading'
-    : enGroups.length > 0
-      ? 'ok'
-      : google.status === 'error' && mymemory.status === 'error'
-        ? 'error'
-        : 'empty'
 
   const posOf = useMeaningPos(
     kind === 'word' ? query.toLowerCase() : null,
@@ -159,12 +155,11 @@ function useSources(text: string, active: boolean) {
     query,
     words,
     google,
-    mymemory,
     senses: senses ?? [],
     sensesLoading: kind === 'word' && senses === null,
     enGroups,
-    enStatus,
     synonyms,
+    phrases,
     phonetic: details?.phonetic,
     posOf,
     retry: () => setAttempt((n) => n + 1),
@@ -322,6 +317,8 @@ function TranslateCard({
   const [picked, setPicked] = useState<Meaning[]>([]) // các nghĩa đã bấm, theo thứ tự bấm
   const [typed, setTyped] = useState<string | null>(null) // chữ tự gõ trong ô Nghĩa lưu
   const [synPicked, setSynPicked] = useState<string[]>([]) // từ đồng nghĩa lưu kèm (synKey)
+  const [colPicked, setColPicked] = useState<string[]>([]) // collocation / pattern lưu kèm
+  const [patPicked, setPatPicked] = useState<string[]>([])
   const [synReady, setSynReady] = useState(true) // false = DB chưa có cột để lưu
   const [posFilter, setPosFilter] = useState('all')
   const [saved, setSaved] = useState(false)
@@ -386,13 +383,10 @@ function TranslateCard({
   }, [src.senses, src.enGroups])
   const inPos = (p: string) => posFilter === 'all' || posFilter === p
 
-  // Ô Nghĩa lưu: chữ tự gõ > các nghĩa đã bấm > bản dịch chính (Google; Google xong mà không
-  // có thì MyMemory). Trừ chữ tự gõ, nghĩa luôn kèm từ loại; bản dịch chính chưa chắc thuộc
+  // Ô Nghĩa lưu: chữ tự gõ > các nghĩa đã bấm > bản dịch chính (Google).
+  // Trừ chữ tự gõ, nghĩa luôn kèm từ loại; bản dịch chính chưa chắc thuộc
   // loại nào thì theo loại đang lọc.
-  const main =
-    src.google.status === 'loading'
-      ? undefined
-      : [src.google, src.mymemory].find((r) => r.status === 'ok' && !r.unchanged)?.text
+  const main = src.google.status === 'ok' && !src.google.unchanged ? src.google.text : undefined
   const tagsOf = (m: Meaning) => {
     const tags = m.pos ? [m.pos] : src.posOf(m.text)
     return posFilter === 'all' || tags.length === 1 ? tags : [posFilter]
@@ -434,6 +428,8 @@ function TranslateCard({
 
   const synGroups = src.synonyms ?? []
   const synChosen = synGroups.flatMap((g) => g.words).filter((s) => synPicked.includes(synKey(s)))
+  const patterns = patternsFor(src.phrases?.pat ?? [], posList)
+  const extras = [...synChosen.map((s) => s.word), ...colPicked, ...patPicked] // mọi thứ lưu kèm
 
   const choosePos = (p: string) => {
     setPosFilter(p)
@@ -466,6 +462,8 @@ function TranslateCard({
         phonetic: isWord ? src.phonetic : undefined,
         pos: activePos,
         synonyms: synChosen.length > 0 ? synonymLines(synChosen) : undefined,
+        collocation: colPicked.length > 0 ? colPicked.join('\n') : undefined,
+        pattern: patPicked.length > 0 ? patPicked.join('\n') : undefined,
       },
       target || undefined,
     )
@@ -541,8 +539,8 @@ function TranslateCard({
   // ---------------- Các khối nguồn
   const sections: { id: SourceId; status: Status; state: ReactNode; body: ReactNode }[] = []
 
-  // Google và MyMemory cùng một khuôn; riêng Google có thêm bảng nghĩa theo từ loại
-  const pushTranslation = (id: 'google' | 'mymemory', r: Translation, senses: PosSenses[], more: boolean) => {
+  // Bản dịch chính, kèm bảng nghĩa theo từ loại
+  const pushTranslation = (r: Translation, senses: PosSenses[], more: boolean) => {
     const senseCount = senses.reduce((n, x) => n + x.vis.length, 0)
     const status: Status = senseCount > 0 && r.status !== 'ok' ? 'ok' : r.status
     let state: ReactNode = null
@@ -553,13 +551,6 @@ function TranslateCard({
     } else if (status === 'error') {
       state = 'Mất kết nối'
       body = <ErrorRow onRetry={src.retry} />
-    } else if (status === 'limit') {
-      state = 'Hết lượt hôm nay'
-      body = (
-        <p className="dt-note">
-          {SOURCE_META[id].name} đã hết lượt dịch miễn phí trong ngày. Các nguồn khác vẫn dùng bình thường.
-        </p>
-      )
     } else if (status === 'nomeaning') {
       state = 'Không có nghĩa'
       body = (
@@ -596,11 +587,70 @@ function TranslateCard({
         </>
       )
     }
-    sections.push({ id, status, state, body })
+    sections.push({ id: 'google', status, state, body })
   }
 
-  pushTranslation('google', src.google, src.senses, src.sensesLoading)
-  pushTranslation('mymemory', src.mymemory, [], false)
+  // Collocation và Pattern: bấm cụm nào thì lưu kèm cụm đó
+  const pushPhrases = (id: 'col' | 'pat', list: Pattern[], chosen: string[], choose: (next: string[]) => void) => {
+    const { name } = SOURCE_META[id]
+    if (src.phrases === undefined) {
+      sections.push({ id, status: 'loading', state: <Loading />, body: <Skeleton /> })
+      return
+    }
+    if (src.phrases === null) {
+      sections.push({ id, status: 'error', state: 'Mất kết nối', body: <ErrorRow onRetry={src.retry} /> })
+      return
+    }
+    if (list.length === 0) {
+      sections.push({
+        id,
+        status: 'empty',
+        state: 'Không có kết quả',
+        body: <p className="dt-empty">Không tìm thấy {name.toLowerCase()} của “{headword}”.</p>,
+      })
+      return
+    }
+    const all = list.map((p) => p.text)
+    const allPicked = chosen.length === all.length
+    sections.push({
+      id,
+      status: 'ok',
+      state: chosen.length > 0 ? `Đã chọn ${chosen.length}/${all.length}` : `${all.length} ${id === 'col' ? 'cụm' : 'mẫu'}`,
+      body: (
+        <>
+          <div className="dt-syn-bar">
+            {id === 'col' ? 'Bấm cụm muốn lưu kèm' : 'Bấm mẫu muốn lưu kèm'}
+            <button type="button" className="dt-link" disabled={saved} onClick={() => choose(allPicked ? [] : all)}>
+              {allPicked ? 'Bỏ chọn hết' : 'Chọn hết'}
+            </button>
+          </div>
+          <div className="dt-syns dt-phrases">
+            {list.map(({ text: phrase, vi: meaning }) => {
+              const on = chosen.includes(phrase)
+              return (
+                <button
+                  type="button"
+                  key={phrase}
+                  className="dt-syn"
+                  aria-pressed={on}
+                  disabled={saved}
+                  onClick={() => choose(on ? chosen.filter((x) => x !== phrase) : [...chosen, phrase])}
+                >
+                  <Icon name={on ? 'check' : 'plus'} />
+                  <span>
+                    <b>{phrase}</b>
+                    {meaning && <> {meaning}</>}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </>
+      ),
+    })
+  }
+
+  pushTranslation(src.google, src.senses, src.sensesLoading)
 
   if (isWord) {
     const shown = synGroups.filter((g) => inPos(g.pos))
@@ -687,60 +737,8 @@ function TranslateCard({
       })
     }
 
-    const st = src.enStatus
-    let state: ReactNode = null
-    let body: ReactNode = null
-    if (st === 'loading') {
-      state = <Loading />
-      body = <Skeleton />
-    } else if (st === 'error') {
-      state = 'Mất kết nối'
-      body = <ErrorRow onRetry={src.retry} />
-    } else if (st === 'empty') {
-      state = 'Không có kết quả'
-      body = <p className="dt-empty">Không tìm thấy định nghĩa Anh–Anh cho “{headword}”.</p>
-    } else {
-      const total = src.enGroups.reduce((n, g) => n + g.usages.length, 0)
-      const visible = src.enGroups.filter((g) => inPos(g.pos))
-      // "Tất cả": mỗi từ loại 1 định nghĩa cho gọn; đã chọn một từ loại thì tới 3
-      const per = posFilter === 'all' ? 1 : 3
-      const shown = visible.reduce((n, g) => n + Math.min(g.usages.length, per), 0)
-      const hidden = visible.reduce((n, g) => n + g.usages.length, 0) - shown
-      state = `${total} định nghĩa`
-      body = (
-        <>
-          {visible.map((g) => (
-            <div key={g.pos}>
-              <div className="dt-grp-label">
-                <span className="dt-pos">{g.pos}</span>
-                {posLabelVi(g.pos)}
-              </div>
-              {g.usages.slice(0, per).map((u, i) => (
-                <div className="dt-usage" key={`${u.definition}-${i}`}>
-                  <span className="dt-usage-no">{i + 1}</span>
-                  <div>
-                    {pickBtn(u.definitionVi ?? u.definition, { pos: g.pos })}
-                    {u.definitionVi && <p className="dt-def-en">{u.definition}</p>}
-                    {u.example && (
-                      <div className="dt-ex">
-                        <q>{u.example}</q>
-                        {u.exampleVi && <span>{u.exampleVi}</span>}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ))}
-          {hidden > 0 && (
-            <button type="button" className="dt-link" onClick={() => void window.api.openInQuickTranslate(text)}>
-              Xem thêm {hidden} định nghĩa trong Dịch nhanh <Icon name="right" />
-            </button>
-          )}
-        </>
-      )
-    }
-    sections.push({ id: 'en', status: st, state, body })
+    pushPhrases('col', src.phrases?.col ?? [], colPicked, setColPicked)
+    pushPhrases('pat', patterns, patPicked, setPatPicked)
   }
 
   return (
@@ -870,7 +868,7 @@ function TranslateCard({
         {/* ② Các khối nguồn — phần duy nhất cuộn */}
         <div className="dt-body">
           {sections.map(({ id, status, state, body }) => {
-            const empty = status === 'empty' || status === 'nomeaning' || status === 'limit'
+            const empty = status === 'empty' || status === 'nomeaning'
             const open = status === 'error' || (empty ? !!forceOpen[id] : openMap[id] !== false)
             const meta = SOURCE_META[id]
             return (
@@ -914,18 +912,22 @@ function TranslateCard({
               }}
             />
           </label>
-          {/* Khối Đồng nghĩa có thể đang cuộn khuất: nhắc lại ở đây những từ sẽ lưu kèm */}
-          {synChosen.length > 0 && (
+          {/* Các khối trên có thể đang cuộn khuất: nhắc lại ở đây những gì sẽ lưu kèm */}
+          {extras.length > 0 && (
             <div className="dt-field dt-with">
               <span>Lưu kèm</span>
-              <p>{synChosen.map((s) => s.word).join(', ')}</p>
+              <p>{extras.join(', ')}</p>
               {!saved && (
                 <button
                   type="button"
                   className="dt-ibtn sm"
-                  onClick={() => setSynPicked([])}
-                  title="Bỏ các từ đồng nghĩa lưu kèm"
-                  aria-label="Bỏ các từ đồng nghĩa lưu kèm"
+                  onClick={() => {
+                    setSynPicked([])
+                    setColPicked([])
+                    setPatPicked([])
+                  }}
+                  title="Bỏ hết phần lưu kèm"
+                  aria-label="Bỏ hết phần lưu kèm"
                 >
                   <Icon name="x" />
                 </button>

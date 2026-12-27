@@ -81,13 +81,23 @@ function cleanHints(rows: Raw[], pattern: string): { hints?: Hint[] } {
 }
 
 // Gemini đôi khi chép pattern vào đề ("Were it not for sự hỗ trợ…"), lộ luôn đáp án
-const ENGLISH = /\b(?:were|would|the|for|not|with)\b/i
-/** Đề lẫn tiếng Anh, hoặc cả câu là tiếng Anh: câu tiếng Việt thì phần lớn các chữ có dấu */
-function hasEnglish(raw: string): boolean {
-  const vi = raw.normalize('NFC') // dấu tách rời thì "thế" bị đọc thành "the"
-  const all = vi.split(/\s+/)
+// Chỉ gồm chữ không trùng tiếng Việt: "in", "to", "do", "than", "can"… thì không tính
+const ENGLISH = new Set(('were would the for not with which that of and are was been have has had from by this these those '
+  + 'they their what when while although because despite should could will into such').split(' '))
+const SLOTS = new Set(['sb', 'sth', 'do', 'doing', 'v', 'a', 'b']) // chỗ trống trong pattern
+/**
+ * Đề lộ đáp án: có chữ tiếng Anh thông dụng, chép pattern (hai chữ liền nhau, hoặc một chữ dài),
+ * hoặc cả câu là tiếng Anh: câu tiếng Việt thì phần lớn các chữ có dấu.
+ * Từ mượn ("Internet", "5G") vẫn dùng được, kể cả khi chính nó là từ đang học.
+ */
+function hasEnglish(raw: string, pattern: string): boolean {
+  const vi = words(raw.normalize('NFC')) // dấu tách rời thì "thế" bị đọc thành "the"
+  const all = vi.trim().split(' ')
+  const key = words(pattern).trim().split(' ')
+  const copied = key.some((w) => key.length > 1 && w.length > 5 && all.includes(w)) ||
+    key.some((w, i) => i > 0 && !SLOTS.has(w) && !SLOTS.has(key[i - 1]) && vi.includes(` ${key[i - 1]} ${w} `))
   const marked = all.filter((w) => /[đ\u0300-\u036f]/i.test(w.normalize('NFD')))
-  return ENGLISH.test(vi) || (all.length > 3 && marked.length < all.length * 0.3)
+  return copied || all.some((w) => ENGLISH.has(w)) || (all.length > 3 && marked.length < all.length * 0.3)
 }
 
 /** Một câu AI vừa ra, kèm gợi ý. Câu lẫn tiếng Anh thì vi rỗng, coi như chưa ra câu: "Câu tiếng Việt. || di sản văn hoá = cultural heritage (n); khám phá = explore (v)" */
@@ -98,7 +108,7 @@ function readTask(s: Seed, full: string): Task {
     return m ? { vi: m[1], word: m[2], pos: m[3] } : {}
   })
   const sentence = cleanSentence(vi).normalize('NFC')
-  return { ...s, vi: hasEnglish(sentence) ? '' : sentence, ...cleanHints(rows, s.pattern) }
+  return { ...s, vi: hasEnglish(sentence, s.pattern) ? '' : sentence, ...cleanHints(rows, s.pattern) }
 }
 
 function seed(r: Raw): Seed | null {
@@ -175,7 +185,7 @@ const sentenceRules = (list: Seed[], past: Past, label: string) => {
   const others = past.used.filter((u) => !list.some((s) => s.pattern === u.pattern)).slice(-12)
   return `${list.length === 1 ? seedInfo(list[0], past) : list.map((s, i) => `[${label}${i + 1}]\n${seedInfo(s, past)}`).join('\n')}
 - Câu tự nhiên như người Việt viết, không dịch từng chữ của pattern (ví dụ viết "khiến các công ty không dám xả thải", không viết "răn đe các công ty khỏi việc xả thải"). Đủ ý, từ 10 đến tối đa 22 từ, đúng chủ đề, là một ý dùng được trong bài luận.
-- Viết hoàn toàn bằng tiếng Việt, kể cả phần ứng với pattern: không chép chữ tiếng Anh nào vào câu.
+- Viết hoàn toàn bằng tiếng Việt, kể cả phần ứng với pattern: không chép chữ tiếng Anh nào vào câu (ví dụ viết "nhờ đó lại giúp…", không viết "which in turn giúp…").
 - Dịch ra tiếng Anh thì pattern ${list.length === 1 ? 'trên' : 'của câu đó'} là cách viết hợp nhất.${
   list.length === 1 ? '' : '\n- Mỗi câu nói một ý riêng, không câu nào giống ý câu khác.'}
 - Khác ý với câu mẫu${others.length ? ` và các câu đã ra:\n${others.map((u) => `  + ${u.vi}`).join('\n')}` : '.'}`
@@ -226,7 +236,7 @@ export function buildReply(p: PracticeRequest, parts: Part[]): PracticeReply {
   const structures = parts.flatMap((x) => (parts.length > 1 ? x.structures.slice(0, 2) : x.structures))
   // Luôn ra đủ số câu mới đã chọn; câu chưa đạt làm thêm bên cạnh, miễn cả lượt sau còn nộp được trong một lần
   // Đề do bản cũ ra nhầm bằng tiếng Anh thì không bắt làm lại
-  const redo = results.filter((r) => !r.passed && !hasEnglish(r.vi)).map((r): Task => ({
+  const redo = results.filter((r) => !r.passed && !hasEnglish(r.vi, r.pattern)).map((r): Task => ({
     no: r.no, vi: r.vi, pattern: r.pattern, meaning: r.meaning, example: r.example, topic: r.topic, level: r.level,
     ...(r.hints ? { hints: r.hints } : {}), redo: true,
   }))

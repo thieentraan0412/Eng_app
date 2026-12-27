@@ -144,18 +144,19 @@ export async function translateOnlineDetailed(text: string): Promise<TranslateOu
   return outcomeOf(text, google, await myMemoryRaw(text, 'en|vi'))
 }
 
-// Dịch bằng ĐÚNG MỘT nguồn, không dự phòng chéo — cho màn hình xếp nhiều nguồn
-// cạnh nhau: khối ghi "Google" thì chữ bên trong phải là của Google.
-// limit = nguồn đã hết lượt miễn phí trong ngày, thử lại ngay cũng vô ích.
-export type SourceOutcome = TranslateOutcome | { status: 'limit' }
-
-export async function translateWithGoogle(text: string): Promise<SourceOutcome> {
+// Dịch bằng ĐÚNG MỘT nguồn, không dự phòng chéo: khối ghi "Google" thì chữ bên trong
+// phải là của Google.
+export async function translateWithGoogle(text: string): Promise<TranslateOutcome> {
   return outcomeOf(text, await googleTranslateRaw(text))
 }
 
-export async function translateWithMyMemory(text: string): Promise<SourceOutcome> {
-  const result = await myMemoryRaw(text, 'en|vi')
-  return result.limited ? { status: 'limit' } : outcomeOf(text, result)
+/** Dịch nhiều cụm ngắn trong một lượt hỏi; không dịch được thì là undefined */
+export async function translateLines(lines: string[]): Promise<(string | undefined)[]> {
+  if (!lines.length) return []
+  const { text } = await googleTranslateRaw(lines.join('\n'))
+  const out = (text ?? '').split('\n').map((s) => s.trim())
+  return lines.map((line, i) =>
+    out.length === lines.length && out[i] && out[i].toLowerCase() !== line.toLowerCase() ? out[i].toLowerCase() : undefined)
 }
 
 // Cùng một từ, dịch ở vai động từ ("to X") và danh từ ("the X"). Bản dịch chính không kèm

@@ -212,6 +212,8 @@ export default function AppLayout() {
       phonetic?: string
       pos?: string
       synonyms?: string
+      collocation?: string // đã chọn sẵn thì không tự lấy nữa
+      pattern?: string
       example?: string
       inferPos?: boolean
     },
@@ -266,8 +268,8 @@ export default function AppLayout() {
       meaning,
       phonetic: entry.phonetic,
       pos: pos || undefined,
-      collocation: collocations.length ? collocations.join('\n') : undefined,
-      pattern: patterns.length ? patterns.join('\n') : undefined,
+      collocation: entry.collocation ?? (collocations.length ? collocations.join('\n') : undefined),
+      pattern: entry.pattern ?? (patterns.length ? patterns.join('\n') : undefined),
       synonyms: entry.synonyms,
       example: examples.length ? examples.join('\n') : undefined,
     })

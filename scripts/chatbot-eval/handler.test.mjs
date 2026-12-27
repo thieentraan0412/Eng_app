@@ -367,6 +367,20 @@ test('câu mới lẫn tiếng Anh thì gọi AI khác, vì lộ đáp án', asy
   assert.deepEqual(s.aiCalls.map((c) => c.error), ['missing_sentence', null])
 })
 
+test('câu mới chép pattern vào đề thì gọi AI khác; từ mượn vẫn nhận', async () => {
+  const ask = async (pattern, bad) => {
+    const s = setup({ groq: [bad], gemini: ['Mạng 5G giúp truyền dữ liệu nhanh, nhờ đó thiết bị IoT kết nối tốt hơn.'] })
+    const ev = await s.events(await s.raw({ ...s.msg('Câu mới'), practice: { ...P, pattern, kind: 'new' } }))
+    return [ev.at(-1).message.data.practice.tasks[0].vi, s.calls.length]
+  }
+  for (const [pattern, bad] of [
+    ['…, which in turn + V', 'Công nghệ 5G cải thiện tốc độ truyền dữ liệu, which in turn tăng cường khả năng kết nối thiết bị IoT.'],
+    ['in turn + V', 'Công nghệ 5G cải thiện tốc độ truyền dữ liệu, in turn tăng cường khả năng kết nối thiết bị.'],
+    ['empower sb to do sth', 'Giáo dục empower phụ nữ để họ tự chủ hơn về tài chính.'],
+  ]) assert.match((await ask(pattern, bad))[0], /^Mạng 5G/)
+  assert.deepEqual(await ask('marketing', 'Công ty nhỏ cần làm marketing trên Internet để có thêm khách.'), ['Công ty nhỏ cần làm marketing trên Internet để có thêm khách.', 1])
+})
+
 test('đề toàn tiếng Anh: không nhận câu mới như vậy, câu cũ lỡ ra thì không bắt làm lại', async () => {
   for (const vi of ['Harsher penalties make criminals think twice.', 'Should governments raise taxes, people may smoke less.']) {
     const s = setup({ groq: [vi], gemini: ['Hình phạt nặng khiến tội phạm phải suy nghĩ kỹ.'] })

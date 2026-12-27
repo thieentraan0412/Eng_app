@@ -85,12 +85,15 @@ function cleanHints(rows, pattern) {
   const hints = rows.map((h) => ({ vi: text(h.vi, 80), word: text(h.word, 80), pos: text(h.pos, 20) })).filter((h) => h.vi && /[a-z]/i.test(h.word) && !/[đăơưạ-ỹ]/i.test(h.word) && !words(pattern).includes(words(h.word))).slice(0, MAX_HINTS);
   return hints.length ? { hints } : {};
 }
-var ENGLISH = /\b(?:were|would|the|for|not|with)\b/i;
-function hasEnglish(raw) {
-  const vi = raw.normalize("NFC");
-  const all = vi.split(/\s+/);
+var ENGLISH = new Set("were would the for not with which that of and are was been have has had from by this these those they their what when while although because despite should could will into such".split(" "));
+var SLOTS = /* @__PURE__ */ new Set(["sb", "sth", "do", "doing", "v", "a", "b"]);
+function hasEnglish(raw, pattern) {
+  const vi = words(raw.normalize("NFC"));
+  const all = vi.trim().split(" ");
+  const key = words(pattern).trim().split(" ");
+  const copied = key.some((w) => key.length > 1 && w.length > 5 && all.includes(w)) || key.some((w, i) => i > 0 && !SLOTS.has(w) && !SLOTS.has(key[i - 1]) && vi.includes(` ${key[i - 1]} ${w} `));
   const marked = all.filter((w) => /[đ\u0300-\u036f]/i.test(w.normalize("NFD")));
-  return ENGLISH.test(vi) || all.length > 3 && marked.length < all.length * 0.3;
+  return copied || all.some((w) => ENGLISH.has(w)) || all.length > 3 && marked.length < all.length * 0.3;
 }
 function readTask(s, full) {
   const [vi, ...rest] = full.split("||");
@@ -99,7 +102,7 @@ function readTask(s, full) {
     return m ? { vi: m[1], word: m[2], pos: m[3] } : {};
   });
   const sentence = cleanSentence(vi).normalize("NFC");
-  return { ...s, vi: hasEnglish(sentence) ? "" : sentence, ...cleanHints(rows, s.pattern) };
+  return { ...s, vi: hasEnglish(sentence, s.pattern) ? "" : sentence, ...cleanHints(rows, s.pattern) };
 }
 function seed(r) {
   const s = {
@@ -176,7 +179,7 @@ var sentenceRules = (list2, past, label) => {
   return `${list2.length === 1 ? seedInfo(list2[0], past) : list2.map((s, i) => `[${label}${i + 1}]
 ${seedInfo(s, past)}`).join("\n")}
 - Câu tự nhiên như người Việt viết, không dịch từng chữ của pattern (ví dụ viết "khiến các công ty không dám xả thải", không viết "răn đe các công ty khỏi việc xả thải"). Đủ ý, từ 10 đến tối đa 22 từ, đúng chủ đề, là một ý dùng được trong bài luận.
-- Viết hoàn toàn bằng tiếng Việt, kể cả phần ứng với pattern: không chép chữ tiếng Anh nào vào câu.
+- Viết hoàn toàn bằng tiếng Việt, kể cả phần ứng với pattern: không chép chữ tiếng Anh nào vào câu (ví dụ viết "nhờ đó lại giúp…", không viết "which in turn giúp…").
 - Dịch ra tiếng Anh thì pattern ${list2.length === 1 ? "trên" : "của câu đó"} là cách viết hợp nhất.${list2.length === 1 ? "" : "\n- Mỗi câu nói một ý riêng, không câu nào giống ý câu khác."}
 - Khác ý với câu mẫu${others.length ? ` và các câu đã ra:
 ${others.map((u) => `  + ${u.vi}`).join("\n")}` : "."}`;
@@ -206,7 +209,7 @@ function buildReply(p, parts) {
   if (p.kind === "new") return { kind: "task", tasks: fresh };
   const results = parts.flatMap((x) => x.results);
   const structures = parts.flatMap((x) => parts.length > 1 ? x.structures.slice(0, 2) : x.structures);
-  const redo = results.filter((r) => !r.passed && !hasEnglish(r.vi)).map((r) => ({
+  const redo = results.filter((r) => !r.passed && !hasEnglish(r.vi, r.pattern)).map((r) => ({
     no: r.no,
     vi: r.vi,
     pattern: r.pattern,
