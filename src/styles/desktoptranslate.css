@@ -418,8 +418,8 @@ body.popup-body {
   margin: 0;
   padding: 2px 7px;
 }
-/* Từ đồng nghĩa: có viền và dấu + / ✓ để phân biệt với dòng nghĩa — bấm nghĩa là THAY ô
-   Nghĩa lưu, còn bấm từ ở đây là THÊM vào phần lưu kèm */
+/* Từ đồng nghĩa: có viền và dấu + / ✓ để phân biệt với dòng nghĩa — bấm nghĩa là đưa
+   vào ô Nghĩa lưu, còn bấm từ ở đây là thêm vào phần lưu kèm */
 .dt-syn-bar {
   display: flex;
   align-items: center;

@@ -3,13 +3,14 @@
 // (nghe chép từ; hoặc nhìn nghĩa viết từ và viết lại bằng tiếng Anh một câu tiếng Việt do AI
 // soạn; chọn cả hai kiểu thì trộn). Bài hiện thành danh sách, nộp một lần, chấm như Luyện viết câu.
 // Chỉ để luyện thêm: KHÔNG ghi lịch ôn (SRS). Trạng thái nằm ngoài component để sang
-// trang khác rồi quay lại vẫn học tiếp được.
+// trang khác rồi quay lại vẫn học tiếp được, và được lưu thành một cuộc trò chuyện
+// (chat_messages.data.study) để đóng app hay sang máy khác vẫn mở lại được.
 // ============================================================
 import { useSyncExternalStore } from 'react'
 import { chat } from './chatStore'
 import { newRequest, newSentenceText, submitRequest, submitText, tasksOf } from './chatPractice'
 import {
-  ChatError, deleteThread, renameThread, sendMessage,
+  ChatError, deleteThread, renameThread, saveStudy, sendMessage,
   type ChatMessage, type PracticeAnswer, type PracticeRequest, type PracticeResult, type PracticeReview, type PracticeSeed, type PracticeTask,
 } from './cloud/chatCloud'
 import type { Card } from './cloud/CloudApiClient'
@@ -18,6 +19,10 @@ import { splitPos } from './meaningPos'
 import { ttsSupported } from './tts'
 
 export type StudyKind = 'listen' | 'vi'
+/** Phần của thẻ từ cần cho bài học; lưu cùng buổi học nên bỏ các cột khác */
+export type StudyCard = Pick<Card, 'id' | 'word' | 'meaning' | 'pos' | 'phonetic' | 'example' | 'collocation' | 'pattern' | 'synonyms'>
+const slim = ({ id, word, meaning, pos, phonetic, example, collocation, pattern, synonyms }: StudyCard): StudyCard =>
+  ({ id, word, meaning, pos, phonetic, example, collocation, pattern, synonyms })
 
 export const STUDY_KINDS: { id: StudyKind; label: string }[] = [
   { id: 'listen', label: 'Nghe chép từ' }, // nghe rồi gõ lại
@@ -25,9 +30,9 @@ export const STUDY_KINDS: { id: StudyKind; label: string }[] = [
 ]
 export const kindReady = (k: StudyKind) => k !== 'listen' || ttsSupported
 
-const fits = (card: Card, kind: StudyKind) => (kind === 'listen' ? kindReady(kind) : Boolean(card.meaning?.trim()))
+const fits = (card: StudyCard, kind: StudyKind) => (kind === 'listen' ? kindReady(kind) : Boolean(card.meaning?.trim()))
 /** Từ chưa có nghĩa thì không ra được bài "Viết từ" */
-export const canStudy = (card: Card, kinds: StudyKind[]) => kinds.some((k) => fits(card, k))
+export const canStudy = (card: StudyCard, kinds: StudyKind[]) => kinds.some((k) => fits(card, k))
 const GRADED_AT_ONCE = 5 // số câu máy chủ chấm trong một lượt AI (PART trong supabase/functions/chat/practice.ts)
 /** Số lượt AI soạn và chấm nếu làm đạt hết; từ chỉ nghe chép thì không tốn */
 export function aiCallsIn(kinds: StudyKind[], words: number, perList: number): number {
@@ -38,7 +43,7 @@ export function aiCallsIn(kinds: StudyKind[], words: number, perList: number): n
 }
 
 /** Nghĩa lưu khi bôi chữ có sẵn từ loại ở đầu ("(v) tiêu thụ"): tách ra để không ghi từ loại hai lần */
-export function meaningOf(card: Card): { text: string; pos: string } {
+export function meaningOf(card: StudyCard): { text: string; pos: string } {
   const { text, pos } = splitPos(card.meaning ?? '')
   return { text, pos: pos.join(', ') || (card.pos?.trim() ?? '') }
 }
@@ -70,7 +75,7 @@ export const saveStudySetup = (choice: StudyChoice) => localStorage.setItem(KEY,
 // ---------- So đáp án và gợi ý ----------
 const norm = (s: string) =>
   sanitizeEnglishInput(s).toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '').trim()
-export const isRight = (card: Card, typed: string) => norm(typed) === norm(card.word)
+export const isRight = (card: StudyCard, typed: string) => norm(typed) === norm(card.word)
 
 /** Giấu từ cần gõ, kể cả dạng thêm -s, -ed, -ing */
 function hide(line: string, target: string): string {
@@ -84,7 +89,7 @@ function hide(line: string, target: string): string {
 const linesOf = (s: string | null | undefined) =>
   (s ?? '').split('\n').map((x) => x.trim()).filter((x) => x && x !== ',') // ',' = thẻ ghi là không có
 
-export type HintId = 'sound' | 'letters' | 'meaning' | 'phrases' | 'synonyms' | 'example' | 'words'
+export type HintId = 'phonetic' | 'letters' | 'meaning' | 'phrases' | 'synonyms' | 'example' | 'words'
 export interface StudyHint {
   id: HintId
   label: string
@@ -99,16 +104,15 @@ export function wordHints({ card, kind, askWord, turn }: StudyTask): StudyHint[]
     known ? list : list.map((x) => hide(x, card.word)).filter((x) => x.includes('_____'))
   const phonetic = card.phonetic?.trim()
   const all: (StudyHint | false)[] = [
-    !known && Boolean(phonetic || (kind === 'vi' && ttsSupported)) && {
-      id: 'sound', label: kind === 'vi' && ttsSupported ? 'Nghe và phiên âm' : 'Phiên âm', lines: phonetic ? [phonetic] : [],
-    },
-    !known && { id: 'letters', label: 'Chữ cái', lines: [] },
+    !known && Boolean(phonetic) && { id: 'phonetic', label: 'Phiên âm', lines: [phonetic!] },
+    // Chỉ có một từ thì mở ra là lộ đáp án: đã có nút Xem đáp án
+    !known && countParts(card) > 1 && { id: 'letters', label: 'Từ tiếp theo', lines: [] },
     kind === 'listen' && !known && Boolean(card.meaning?.trim()) && { id: 'meaning', label: 'Nghĩa', lines: [meaningOf(card).text] },
     { id: 'phrases', label: 'Cụm từ', lines: safe([...linesOf(card.collocation), ...linesOf(card.pattern)]) },
     { id: 'synonyms', label: 'Đồng nghĩa', lines: linesOf(card.synonyms) },
     { id: 'example', label: 'Câu ví dụ', lines: safe(linesOf(card.example)) },
   ]
-  return all.filter((h): h is StudyHint => h !== false && (h.lines.length > 0 || h.id === 'sound' || h.id === 'letters'))
+  return all.filter((h): h is StudyHint => h !== false && (h.lines.length > 0 || h.id === 'letters'))
 }
 
 /** Gợi ý cho phần viết lại câu */
@@ -116,19 +120,24 @@ export const sentenceHints = ({ hints = [] }: PracticeTask): StudyHint[] =>
   hints.length ? [{ id: 'words', label: 'Từ khó trong câu', lines: hints.map((h) => `${h.vi}: ${h.word}${h.pos ? ` (${h.pos})` : ''}`) }] : []
 
 const LETTER = /\p{L}/u
-const lettersIn = (word: string) => [...word].filter((c) => LETTER.test(c)).length
-/** Bấm Chữ cái mỗi lần mở thêm một chữ, nhiều nhất là nửa từ */
-export const maxLetters = (card: Card) => Math.ceil(lettersIn(card.word) / 2)
-/** Từng tiếng của từ, chữ chưa mở là chuỗi rỗng */
-export function letterMask(card: Card, open: number): string[][] {
-  let left = open
-  return card.word.trim().split(/\s+/).map((part) => [...part].map((c) => (!LETTER.test(c) || left-- > 0 ? c : '')))
+const partsOf = (text: string) => text.trim().split(/\s+/).filter(Boolean)
+/** Số từ trong cụm cần gõ */
+export const countParts = (card: StudyCard) => partsOf(card.word).length
+/** Số từ đầu cụm đã gõ đúng */
+function typedParts(card: StudyCard, typed: string): number {
+  const got = partsOf(typed)
+  const want = partsOf(card.word)
+  const wrong = want.findIndex((w, i) => norm(got[i] ?? '') !== norm(w))
+  return wrong < 0 ? want.length : wrong
 }
+/** Các chữ của từng từ trong cụm; từ chưa mở thì chữ là chuỗi rỗng */
+export const wordMask = (card: StudyCard, open: number): string[][] =>
+  partsOf(card.word).map((part, i) => [...part].map((c) => (i < open || !LETTER.test(c) ? c : '')))
 
 // ---------- Lượt học ----------
 export interface StudyItem {
   no: number // số thứ tự trong lượt, cũng là số câu gửi cho trợ lý
-  card: Card
+  card: StudyCard
   kind: StudyKind
   writing: boolean // có phần viết lại câu tiếng Việt bằng tiếng Anh
 }
@@ -138,12 +147,12 @@ interface Turn {
   text: string // từ đang gõ
   sentence: string // câu tiếng Anh đang viết
   opened: HintId[] // các gợi ý đang mở
-  letters: number // số chữ cái đã mở
+  shown: number // số từ đầu cụm đã mở
   hinted: boolean // có mở gợi ý của từ
-  revealed: boolean // đã xem đáp án của từ: khỏi gõ, tính là chưa nhớ
+  revealed: boolean // đã xem đáp án của từ: vẫn tự gõ, tính là chưa nhớ
   skipped: boolean // bấm Bỏ qua từ này: không phải làm, nộp xong thì không gặp lại
 }
-const NEW_TURN: Turn = { text: '', sentence: '', opened: [], letters: 0, hinted: false, revealed: false, skipped: false }
+const NEW_TURN: Turn = { text: '', sentence: '', opened: [], shown: 0, hinted: false, revealed: false, skipped: false }
 
 /** Một thẻ trong danh sách cần làm */
 export interface StudyTask extends StudyItem {
@@ -163,6 +172,12 @@ export interface StudyGrade extends StudyItem {
   ungraded: string // câu đã viết nhưng bỏ phần chấm
 }
 
+/** Một danh sách đã chấm */
+export interface StudyRound {
+  grades: StudyGrade[]
+  structures: PracticeReview['structures']
+}
+
 export interface StudySession {
   userId: string
   deckName: string // nhiều bộ thì là tên gộp
@@ -172,11 +187,16 @@ export interface StudySession {
   done: boolean // hết lượt, xem kết quả
   grades: StudyGrade[] // lời chấm của danh sách vừa nộp
   structures: PracticeReview['structures']
+  history: StudyRound[] // các danh sách đã chấm trước đó
   tasks: StudyTask[] // danh sách đang làm: phần làm lại trước, từ mới sau
   queue: StudyItem[] // các từ chưa tới
   sentences: Record<string, PracticeTask | 'failed'> // theo id thẻ; chưa có = đang soạn
-  results: { card: Card; result: StudyResult; wrote?: boolean }[] // wrote: có phần viết câu, đã được chấm hay chưa
-  threadId: string // cuộc trò chuyện giữ các câu đã chấm, chỉ có thật khi graded > 0
+  results: { card: StudyCard; result: StudyResult; wrote?: boolean }[] // wrote: có phần viết câu, đã được chấm hay chưa
+  threadId: string // cuộc trò chuyện giữ buổi học này
+  rev: number // tăng mỗi lần lưu, để biết bản nào mới hơn
+  saved: boolean // đã có trên máy chủ
+  saveError: string // mã lỗi của lần lưu vừa rồi
+  sent: { id: string; text: string } | null // bài đang chờ chấm: gửi lại đúng tin cũ thì máy chủ không tạo tin trùng
   graded: number // số lần AI đã chấm
   grading: boolean
   error: string // mã lỗi của lần chấm vừa rồi
@@ -190,10 +210,71 @@ function set(next: StudySession | null) {
   session = next
   listeners.forEach((fn) => fn())
 }
+
+// ---------- Lưu buổi học ----------
+const SOON = 400
+const TYPING = 4000 // đang gõ thì lưu thưa hơn
+const RETRY = 15_000
+let dirty = false // có thay đổi chưa lưu
+let timer = 0
+let due = 0 // lúc timer chạy
+let saving: Promise<void> = Promise.resolve() // các lần lưu nối đuôi nhau, bản cũ không đè bản mới
+let deletingId = '' // cuộc trò chuyện đang bị xóa: lưu nữa là tạo lại nó
+
+const titleOf = (s: StudySession) => [...`Học từ vựng · ${s.deckName}`].slice(0, 60).join('')
+
+function saveIn(wait: number) {
+  const at = Date.now() + wait
+  if (timer && due <= at) return
+  window.clearTimeout(timer)
+  due = at
+  timer = window.setTimeout(flush, wait)
+}
+function update(next: StudySession, wait = SOON) {
+  dirty = true
+  set(next)
+  saveIn(wait)
+}
+function flush() {
+  window.clearTimeout(timer)
+  timer = 0
+  if (!session || !dirty || session.threadId === deletingId) return
+  dirty = false
+  const s = { ...session, rev: session.rev + 1 }
+  set(s)
+  const { userId, saved, saveError, error, composeError, ...keep } = s
+  const data = { ...keep, grading: false, sentences: madeOnly(s.sentences) }
+  const mine = () => session?.threadId === s.threadId
+  saving = saving
+    .then(() => saveStudy(userId, s.threadId, titleOf(s), data))
+    .then(
+      () => {
+        if (mine() && (!session!.saved || session!.saveError)) set({ ...session!, saved: true, saveError: '' })
+        if (!saved) void chat.refreshThreads()
+      },
+      (e) => {
+        if (!mine()) return
+        const code = codeOf(e)
+        dirty = true
+        set({ ...session!, saveError: code })
+        if (code === 'network' || code === 'server') saveIn(RETRY)
+      },
+    )
+}
+
+/** Dữ liệu trong tin nhắn có phải một buổi học mở lại được không */
+export function isStudy(data: unknown): data is StudySession {
+  const s = data as Partial<StudySession> | null | undefined
+  return Boolean(s?.threadId && s.sentences) && [s!.tasks, s!.queue, s!.grades, s!.history, s!.results].every(Array.isArray)
+}
+/** Mọi danh sách đã chấm, cũ trước mới sau */
+export const roundsOf = ({ history, grades, structures }: StudySession): StudyRound[] =>
+  grades.length ? [...history, { grades, structures }] : history
+
 /** Đang chấm thì bài khóa lại, để lời chấm luôn khớp với những gì đã nộp */
-function patchTurn(no: number, patch: (task: StudyTask) => Partial<Turn>) {
+function patchTurn(no: number, patch: (task: StudyTask) => Partial<Turn>, wait = SOON) {
   if (!session || session.grading) return
-  set({ ...session, tasks: session.tasks.map((t) => (t.no === no ? { ...t, turn: { ...t.turn, ...patch(t) } } : t)) })
+  update({ ...session, tasks: session.tasks.map((t) => (t.no === no ? { ...t, turn: { ...t.turn, ...patch(t) } } : t)) }, wait)
 }
 
 /** Câu tiếng Việt của thẻ; undefined = đang soạn hoặc soạn lỗi */
@@ -205,7 +286,7 @@ export const activeTasks = (s: StudySession) => s.tasks.filter((t) => !t.turn.sk
 /** Các thẻ còn ô trống. Câu tiếng Việt soạn lỗi thì chỉ cần gõ từ */
 export const unfinished = (s: StudySession) =>
   activeTasks(s).filter((t) =>
-    (t.askWord && !t.turn.revealed && !t.turn.text.trim()) ||
+    (t.askWord && !t.turn.text.trim()) ||
     (t.askSentence && s.sentences[t.card.id] !== 'failed' && (!sentenceOf(s, t) || !t.turn.sentence.trim())))
 /** Số từ còn phải làm, tính cả từ phải làm lại */
 export const wordsLeft = (s: StudySession) => s.queue.length + activeTasks(s).length
@@ -232,9 +313,9 @@ function shuffle<T>(items: T[]): T[] {
 }
 
 /** Chia đều các kiểu đã chọn, từ nào không hợp kiểu đó thì lấy kiểu khác */
-export function planItems(cards: Card[], kinds: StudyKind[]): StudyItem[] {
+export function planItems(cards: StudyCard[], kinds: StudyKind[]): StudyItem[] {
   const used: Record<StudyKind, number> = { listen: 0, vi: 0 }
-  return shuffle(cards).map((card, i) => {
+  return shuffle(cards.map(slim)).map((card, i) => {
     const kind = shuffle(kinds.filter((k) => fits(card, k))).sort((a, b) => used[a] - used[b])[0]
     used[kind] += 1
     return { no: i + 1, card, kind, writing: kind === 'vi' }
@@ -275,8 +356,8 @@ function advance(s: StudySession, review?: PracticeReview) {
   }))
   const room = Math.max(0, s.perList - redo.length)
   const next = [...redo, ...s.queue.slice(0, room).map(newTask)]
-  set({
-    ...s, round: s.round + 1, grades, structures: review?.structures ?? [], tasks: next, queue: s.queue.slice(room),
+  update({
+    ...s, round: s.round + 1, history: roundsOf(s), sent: null, grades, structures: review?.structures ?? [], tasks: next, queue: s.queue.slice(room),
     done: !grades.length && !next.length, results: record(s, tasks, grades), sentences: madeOnly(s.sentences),
     graded: s.graded + (review ? 1 : 0), grading: false, error: '',
   })
@@ -284,42 +365,82 @@ function advance(s: StudySession, review?: PracticeReview) {
 }
 
 export const study = {
-  start(userId: string, deckName: string, cards: Card[], { kinds, perList }: StudyChoice) {
-    stopAi()
+  /** Bắt đầu buổi mới, trả về id cuộc trò chuyện của nó */
+  start(userId: string, deckName: string, cards: StudyCard[], { kinds, perList }: StudyChoice): string {
+    study.close()
     const items = planItems(cards, kinds)
-    set({
-      userId, deckName, total: cards.length, perList, round: 0, done: false, grades: [], structures: [],
+    const threadId = crypto.randomUUID()
+    update({
+      userId, deckName, total: cards.length, perList, round: 0, done: false, grades: [], structures: [], history: [],
+      rev: 0, saved: false, saveError: '', sent: null,
       tasks: items.slice(0, perList).map(newTask), queue: items.slice(perList),
-      sentences: {}, results: [], threadId: crypto.randomUUID(), graded: 0, grading: false, error: '', composeError: '',
+      sentences: {}, results: [], threadId, graded: 0, grading: false, error: '', composeError: '',
     })
     void compose()
+    return threadId
+  },
+
+  /** Mở lại buổi học đã lưu. Bản đang có trên máy mới hơn thì giữ bản đó */
+  open(userId: string, saved: StudySession) {
+    if (session?.userId === userId && session.threadId === saved.threadId && (dirty || session.grading || session.rev >= saved.rev)) return
+    study.close()
+    set({ ...saved, userId, saved: true, saveError: '', grading: false, error: '', composeError: '' })
+    void compose()
+  },
+
+  /** Xóa cuộc trò chuyện: nếu là buổi đang học thì thôi lưu trước, kẻo nó được tạo lại */
+  async remove(threadId: string, del: () => Promise<void>) {
+    deletingId = threadId
+    try {
+      if (session?.threadId === threadId) {
+        study.stop()
+        await saving
+      }
+      await del()
+      if (session?.threadId === threadId) {
+        dirty = false
+        study.close()
+      }
+    } finally {
+      deletingId = ''
+      if (dirty) saveIn(SOON)
+    }
   },
 
   /** Dừng giữa chừng: bỏ các thẻ chưa nộp, vẫn xem được kết quả */
   finish() {
     stopAi()
-    if (session) set({ ...session, done: true, grading: false, error: '' })
+    if (session) update({ ...session, done: true, grading: false, error: '' })
   },
 
+  /** Cất buổi học, bản đã lưu vẫn nằm trong danh sách trò chuyện */
   close() {
+    flush()
     stopAi()
+    dirty = false
     set(null)
   },
 
-  type: (no: number, text: string) => patchTurn(no, () => ({ text })),
-  write: (no: number, sentence: string) => patchTurn(no, () => ({ sentence })),
+  type: (no: number, text: string) => patchTurn(no, () => ({ text }), TYPING),
+  write: (no: number, sentence: string) => patchTurn(no, () => ({ sentence }), TYPING),
   /** Bỏ qua cả từ, hoặc làm lại từ vừa bỏ qua */
   skip: (no: number, skipped: boolean) => patchTurn(no, () => ({ skipped })),
   /** Xem đáp án của từ */
   reveal: (no: number) => patchTurn(no, () => ({ revealed: true })),
 
-  /** Mở hoặc đóng một gợi ý. Chữ cái thì mỗi lần mở thêm một chữ */
+  /** Bấm loa cạnh ô gõ từ: tính là có dùng gợi ý */
+  listened: (no: number) => patchTurn(no, () => ({ hinted: true })),
+
+  /** Mở hoặc đóng một gợi ý. Từ tiếp theo thì mỗi lần mở thêm một từ, bỏ qua các từ đã gõ đúng */
   hint(no: number, id: HintId) {
-    patchTurn(no, ({ card, askWord, turn: { opened, letters, hinted } }) => {
-      const stay = id === 'letters' || id === 'sound'
+    patchTurn(no, ({ card, askWord, turn: { text, opened, shown, hinted, revealed } }) => {
+      const typed = typedParts(card, text)
+      const next = id === 'letters' ? Math.min(Math.max(shown, typed) + 1, countParts(card)) : shown
       return {
-        opened: !opened.includes(id) ? [...opened, id] : stay ? opened : opened.filter((x) => x !== id),
-        letters: id === 'letters' ? Math.min(letters + 1, maxLetters(card)) : letters,
+        opened: !opened.includes(id) ? [...opened, id] : id === 'letters' ? opened : opened.filter((x) => x !== id),
+        shown: next,
+        // Chưa gõ được từ nào mà đã mở hết cả cụm thì như xem đáp án
+        revealed: revealed || (id === 'letters' && !typed && next === countParts(card)),
         hinted: hinted || (askWord && id !== 'words'),
       }
     })
@@ -339,9 +460,9 @@ export const study = {
     // Máy chủ luôn đòi ít nhất một câu kế tiếp: hết từ thì xin thêm một câu cho từ cuối, chỉ thấy khi xem lại
     const next = coming.length ? coming.map(seedOf) : [{ ...answers.at(-1)!, no: s.total + 1 }].map(plainSeed)
     const message = submitText(answers)
-    if (sent?.text !== message) sent = { id: crypto.randomUUID(), text: message }
+    const sent = s.sent?.text === message ? s.sent : { id: crypto.randomUUID(), text: message }
     const mine = (job = new AbortController())
-    set({ ...s, grading: true, error: '' })
+    update({ ...s, sent, grading: true, error: '' })
     try {
       const reply = await ask(s.threadId, sent.id, message, submitRequest(answers, next), mine.signal)
       if (job !== mine || !session) return
@@ -352,10 +473,9 @@ export const study = {
         return task ? [[card.id, task] as const] : []
       })
       job = null
-      sent = null
       advance({ ...session, sentences: { ...session.sentences, ...Object.fromEntries(made) } }, review)
-      // Máy chủ đặt tên theo tin đầu tiên (các câu vừa nộp): đổi sang tên dễ tìm
-      if (!s.graded) await renameThread(s.threadId, `Học từ vựng · ${s.deckName}`.slice(0, 60)).catch(() => {})
+      // Chưa lưu được buổi học thì máy chủ đặt tên theo các câu vừa nộp: đổi sang tên dễ tìm
+      if (!s.graded && !s.saved) await renameThread(s.threadId, titleOf(s)).catch(() => {})
       void chat.refreshThreads()
     } catch (e) {
       if (job !== mine || !session) return
@@ -386,7 +506,6 @@ export const study = {
 // ---------- Nhờ AI soạn và chấm, dùng chung với Luyện viết câu: từ đang học đóng vai pattern ----------
 let composing: AbortController | null = null // đang soạn câu cho danh sách đang làm
 let job: AbortController | null = null // đang chấm
-let sent: { id: string; text: string } | null = null // gửi lại đúng tin cũ thì máy chủ không tạo tin trùng
 
 /** Hàm chat bản cũ không biết bài này thì từ chối, hoặc trả lời như tin thường */
 async function ask(threadId: string, messageId: string, message: string, practice: PracticeRequest, signal: AbortSignal): Promise<ChatMessage> {
@@ -402,7 +521,6 @@ function stopGrading() {
 }
 function stopAi() {
   stopGrading()
-  sent = null
   composing?.abort()
   composing = null
 }
@@ -447,6 +565,6 @@ async function compose() {
   if (composing !== mine || !session) return
   composing = null
   const got = Object.fromEntries(need.map(({ no, card }) => [card.id, made.find((t) => t.no === no) ?? ('failed' as const)]))
-  set({ ...session, composeError, sentences: { ...session.sentences, ...got } })
+  update({ ...session, composeError, sentences: { ...session.sentences, ...got } })
   void compose()
 }

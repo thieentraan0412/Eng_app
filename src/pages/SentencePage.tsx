@@ -1495,6 +1495,27 @@ const STATUS_BADGE: Record<GradeResult['status'], string> = {
   wrong: 'cc-badge cc-badge-err',
 }
 
+/**
+ * Tách gợi ý đã lưu ("local authorities = chính quyền địa phương; budget = ngân sách")
+ * thành từng cụm. Dòng không có dấu "=" là ghi chú, giữ nguyên trong `en`.
+ */
+function splitHints(hints: string[] = []): { en: string; vi: string }[] {
+  const seen = new Set<string>()
+  return hints
+    .flatMap((h) => h.split(';'))
+    .map((h) => {
+      const s = h.replace(/\(mục [\d.]+\)/g, '').trim()
+      const at = s.lastIndexOf(' = ')
+      return at > 0 ? { en: s.slice(0, at).trim(), vi: s.slice(at + 3).trim() } : { en: s, vi: '' }
+    })
+    .filter(({ en }) => {
+      const key = en.toLowerCase()
+      if (!en || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+}
+
 // ================= THẺ MỘT CÂU (luyện tập) =================
 // Bọc memo + callback ổn định (nhận id) -> gõ ở 1 thẻ không re-render 99 thẻ kia.
 // Dùng lại ở cửa sổ "Nhắc chép câu" (components/SentenceReminderWindow.tsx).
@@ -1637,6 +1658,13 @@ export const SentenceCard = memo(function SentenceCard({
   const dict = dictation && !!item.en
   // Đề tiếng Việt bị GIẤU khi nghe-chép, chỉ lộ sau khi chấm / xem đáp án
   const hidePrompt = dict && !result && !revealed
+  // Gợi ý cụm khó: bấm nút mới hiện. Nhớ theo id câu để sang câu khác là ẩn lại
+  // (cửa sổ nhắc dùng chung một thẻ cho nhiều câu).
+  const [hintFor, setHintFor] = useState<string | null>(null)
+  const hints = useMemo(() => splitHints(item.hints), [item.hints])
+  const canHint = hints.length > 0 && !hidePrompt
+  const showHints = canHint && hintFor === item.id
+  const hintsId = `cc-hints-${item.id}`
   // Đang đọc lượt thứ mấy: "2/3" khi biết trước số lần, "lần 4" khi đang lặp
   const roundLabel = dictState.total
     ? `${dictState.round}/${dictState.total}`
@@ -1697,14 +1725,15 @@ export const SentenceCard = memo(function SentenceCard({
         {item.level && <span className="cc-badge">{item.level}</span>}
       </div>
 
-      {item.hints && item.hints.length > 0 && !hidePrompt && (
-        <div className="cc-hints">
-          {item.hints.map((h) => (
-            <span key={h} className="cc-hint">
-              <Icon name="bulb" /> {h}
-            </span>
+      {showHints && (
+        <ul className="cc-hints" id={hintsId} aria-label="Gợi ý cụm khó">
+          {hints.map((h) => (
+            <li key={h.en} className="cc-hint">
+              {h.vi && <>{h.vi} → </>}
+              <b>{h.en}</b>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
 
       <div className="cc-input-wrap">
@@ -1807,6 +1836,17 @@ export const SentenceCard = memo(function SentenceCard({
         >
           <Icon name="check" /> Kiểm tra
         </button>
+        {canHint && (
+          <button
+            type="button"
+            className="cc-btn cc-btn-sm"
+            aria-expanded={showHints}
+            aria-controls={showHints ? hintsId : undefined}
+            onClick={() => setHintFor(showHints ? null : item.id)}
+          >
+            <Icon name="bulb" /> {showHints ? 'Ẩn gợi ý' : 'Gợi ý'}
+          </button>
+        )}
         <button type="button" className="cc-btn cc-btn-sm" onClick={() => onReveal(item.id)}>
           <Icon name="eye" /> Xem đáp án
         </button>

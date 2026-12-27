@@ -265,6 +265,15 @@
   font-size: 15px;
   line-height: 1.5;
 }
+.vlist-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vlist-input input {
+  flex: 1;
+  min-width: 0;
+}
 .vlist-fields textarea {
   min-height: 64px;
   resize: vertical;
@@ -521,4 +530,16 @@
   .vstudy-chips button {
     transition: none;
   }
+}
+
+/* Bài đã chấm trước đó, gập lại */
+.vlist-round {
+  margin: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.vlist-round > summary {
+  padding: 10px 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
 }

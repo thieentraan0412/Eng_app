@@ -51,6 +51,18 @@ function supabaseDb(client2) {
       const { error } = await client2.from("chat_messages").delete().eq("id", id).eq("user_id", userId);
       check(error);
     },
+    async saveStudy(threadId, userId, title, study) {
+      const old = await client2.from("chat_messages").update({ data: { study } }).eq("id", threadId).eq("thread_id", threadId).eq("user_id", userId).select("id");
+      check(old.error);
+      if (!old.data?.length) {
+        const { error } = await client2.from("chat_messages").insert(
+          { id: threadId, thread_id: threadId, user_id: userId, role: "assistant", content: title, data: { study } }
+        );
+        check(error);
+      }
+      const touched = await client2.from("chat_threads").update({ updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", threadId).eq("user_id", userId);
+      check(touched.error);
+    },
     async saveAiCall(row) {
       const { error } = await client2.from("ai_usage").insert(row);
       check(error);
@@ -61,6 +73,7 @@ function supabaseDb(client2) {
 // supabase/functions/chat/practice.ts
 var PASS = 8;
 var MAX_TASKS = 20;
+var MAX_ANSWERS = 2 * MAX_TASKS;
 var PART = 5;
 var obj = (v) => v && typeof v === "object" ? v : {};
 var list = (v) => Array.isArray(v) ? v.map(obj) : [];
@@ -73,6 +86,12 @@ function cleanHints(rows, pattern) {
   return hints.length ? { hints } : {};
 }
 var ENGLISH = /\b(?:were|would|the|for|not|with)\b/i;
+function hasEnglish(raw) {
+  const vi = raw.normalize("NFC");
+  const all = vi.split(/\s+/);
+  const marked = all.filter((w) => /[đ\u0300-\u036f]/i.test(w.normalize("NFD")));
+  return ENGLISH.test(vi) || all.length > 3 && marked.length < all.length * 0.3;
+}
 function readTask(s, full) {
   const [vi, ...rest] = full.split("||");
   const rows = rest.join(";").split(/[;\n]/).map((x) => {
@@ -80,7 +99,7 @@ function readTask(s, full) {
     return m ? { vi: m[1], word: m[2], pos: m[3] } : {};
   });
   const sentence = cleanSentence(vi).normalize("NFC");
-  return { ...s, vi: ENGLISH.test(sentence) ? "" : sentence, ...cleanHints(rows, s.pattern) };
+  return { ...s, vi: hasEnglish(sentence) ? "" : sentence, ...cleanHints(rows, s.pattern) };
 }
 function seed(r) {
   const s = {
@@ -111,7 +130,7 @@ function parsePractice(raw) {
     const answer2 = text(a.answer, 800);
     return s && vi && answer2 ? { ...s, vi, answer: answer2, ...cleanHints(list(a.hints), s.pattern), ...a.redo === true ? { redo: true } : {} } : null;
   });
-  if (!next || !answers.length || answers.length > MAX_TASKS || answers.includes(null)) return null;
+  if (!next || !answers.length || answers.length > MAX_ANSWERS || answers.includes(null)) return null;
   return { kind: "submit", answers, next };
 }
 var ANGLES = [
@@ -187,8 +206,7 @@ function buildReply(p, parts) {
   if (p.kind === "new") return { kind: "task", tasks: fresh };
   const results = parts.flatMap((x) => x.results);
   const structures = parts.flatMap((x) => parts.length > 1 ? x.structures.slice(0, 2) : x.structures);
-  const size = Math.max(2, p.answers.length, p.next.length);
-  const redo = results.filter((r) => !r.passed).map((r) => ({
+  const redo = results.filter((r) => !r.passed && !hasEnglish(r.vi)).map((r) => ({
     no: r.no,
     vi: r.vi,
     pattern: r.pattern,
@@ -203,7 +221,7 @@ function buildReply(p, parts) {
     kind: "review",
     results,
     structures: structures.filter((s, i) => structures.findIndex((x) => x.name.toLowerCase() === s.name.toLowerCase()) === i),
-    tasks: [...redo, ...fresh].slice(0, size)
+    tasks: [...redo.slice(0, MAX_ANSWERS - fresh.length), ...fresh]
   };
 }
 function parseNew(full, list2) {
@@ -519,7 +537,8 @@ ${JSON.stringify(items)}
 
 // supabase/functions/chat/handler.ts
 var MAX_MESSAGE = 2e3;
-var MAX_SUBMIT = MAX_TASKS * 900;
+var MAX_SUBMIT = MAX_ANSWERS * 900;
+var MAX_STUDY = 2e6;
 var HISTORY = 10;
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function cors(req) {
@@ -545,6 +564,14 @@ async function handleChat(req, deps2) {
     if (!await deps2.db.hasAccess(userId)) return fail(403, "no_access");
     const body = await req.json().catch(() => null);
     const { threadId, messageId } = body ?? {};
+    if (body?.study != null) {
+      const title2 = typeof body.title === "string" ? [...body.title.trim()].slice(0, 60).join("") : "";
+      if (!UUID.test(threadId) || !title2 || typeof body.study !== "object") return fail(400, "bad_request");
+      if (JSON.stringify(body.study).length > MAX_STUDY) return fail(413, "too_long");
+      if (!await deps2.db.ensureThread(threadId, userId, title2)) return fail(404, "not_found");
+      await deps2.db.saveStudy(threadId, userId, title2, body.study);
+      return new Response('{"ok":true}', { headers: { ...headers, "content-type": "application/json" } });
+    }
     const message = typeof body?.message === "string" ? body.message.trim() : "";
     if (!UUID.test(threadId) || !UUID.test(messageId) || !message) return fail(400, "bad_request");
     const asked = body.practice == null ? void 0 : parsePractice(body.practice);
@@ -554,7 +581,7 @@ async function handleChat(req, deps2) {
     const title = [...message.replace(/\s+/g, " ")].slice(0, 60).join("");
     if (!await deps2.db.ensureThread(threadId, userId, title)) return fail(404, "not_found");
     await deps2.db.saveUserMessage(messageId, threadId, userId, message, asked ? { practice: asked } : {});
-    const rows = await deps2.db.recentMessages(threadId, userId);
+    const rows = (await deps2.db.recentMessages(threadId, userId)).filter((r) => !r.data?.study);
     const at = rows.findIndex((r) => r.id === messageId && r.role === "user");
     const after = rows.slice(at + 1);
     if (at < 0 || after.some((r) => r.role === "user")) return fail(409, "conflict");

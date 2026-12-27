@@ -3,12 +3,13 @@
 // App gửi: POST {threadId, messageId, message, practice?}, hai id là uuid do app tự tạo.
 //   "Thử lại" = gửi lại đúng ba giá trị cũ: không tạo tin trùng, và nếu câu trả lời
 //   đã có sẵn (mất mạng đúng lúc nhận) thì trả lại luôn, không gọi AI lần nữa.
+// Lưu buổi học từ vựng: POST {threadId, study, title}, không gọi AI, trả về {ok: true}.
 // Trả về: lỗi trước khi trả lời là JSON {error}; còn lại là SSE gồm các sự kiện
 //   {type:'delta', text} · {type:'done', message} · {type:'error', error}
 // Nhật ký không bao giờ ghi nội dung chat.
 import type { ChatDb, MessageData, MessageRow } from './db.ts'
 import {
-  buildReply, MAX_TASKS, newSentencePrompt, parsePart, parsePractice, type Part, type Past, pastOf, type PracticeRequest,
+  buildReply, MAX_ANSWERS, newSentencePrompt, parsePart, parsePractice, type Part, type Past, pastOf, type PracticeRequest,
   reviewInput, reviewPrompt, reviewSchema, reviewText, splitPractice, taskText, usedSentences,
 } from './practice.ts'
 import { SYSTEM_PROMPT } from './prompt.ts'
@@ -16,7 +17,8 @@ import { type ChatTurn, forGrading, forSentences, NO_QUOTA, type Provider, Provi
 import { parseVocab, visibleText, withVocab } from './vocab.ts'
 
 export const MAX_MESSAGE = 2000
-const MAX_SUBMIT = MAX_TASKS * 900 // tin nộp bài gồm mọi câu trả lời
+const MAX_SUBMIT = MAX_ANSWERS * 900 // tin nộp bài gồm mọi câu trả lời
+const MAX_STUDY = 2_000_000 // số ký tự JSON của một buổi học từ vựng
 const HISTORY = 10
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -60,6 +62,14 @@ export async function handleChat(req: Request, deps: Deps): Promise<Response> {
 
     const body = await req.json().catch(() => null)
     const { threadId, messageId } = body ?? {}
+    if (body?.study != null) {
+      const title = typeof body.title === 'string' ? [...body.title.trim()].slice(0, 60).join('') : ''
+      if (!UUID.test(threadId) || !title || typeof body.study !== 'object') return fail(400, 'bad_request')
+      if (JSON.stringify(body.study).length > MAX_STUDY) return fail(413, 'too_long')
+      if (!(await deps.db.ensureThread(threadId, userId, title))) return fail(404, 'not_found')
+      await deps.db.saveStudy(threadId, userId, title, body.study)
+      return new Response('{"ok":true}', { headers: { ...headers, 'content-type': 'application/json' } })
+    }
     const message = typeof body?.message === 'string' ? body.message.trim() : ''
     if (!UUID.test(threadId) || !UUID.test(messageId) || !message) return fail(400, 'bad_request')
     const asked = body.practice == null ? undefined : parsePractice(body.practice)
@@ -71,7 +81,8 @@ export async function handleChat(req: Request, deps: Deps): Promise<Response> {
     if (!(await deps.db.ensureThread(threadId, userId, title))) return fail(404, 'not_found')
     await deps.db.saveUserMessage(messageId, threadId, userId, message, asked ? { practice: asked } : {})
 
-    const rows = await deps.db.recentMessages(threadId, userId)
+    // Dòng giữ buổi học từ vựng không phải tin nhắn
+    const rows = (await deps.db.recentMessages(threadId, userId)).filter((r) => !r.data?.study)
     const at = rows.findIndex((r) => r.id === messageId && r.role === 'user')
     const after = rows.slice(at + 1)
     // Không tìm thấy (id thuộc nơi khác/đã quá cũ) hoặc đã có tin mới hơn: không trả lời lại

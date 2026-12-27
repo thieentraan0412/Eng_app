@@ -5,7 +5,8 @@
 // Script thử: scripts/chatbot-eval/practice.mjs
 
 export const PASS = 8 // điểm từ đây trở lên là đạt
-export const MAX_TASKS = 20 // số câu nhiều nhất một lượt, khớp với COUNTS trong src/services/chatPractice.ts
+export const MAX_TASKS = 20 // số câu mới nhiều nhất một lượt, khớp với COUNTS trong src/services/chatPractice.ts
+export const MAX_ANSWERS = 2 * MAX_TASKS // số câu nhiều nhất một lần nộp: câu làm lại + câu mới
 const PART = 5 // số câu nhiều nhất AI chấm trong một lượt gọi
 
 export interface Seed {
@@ -81,6 +82,13 @@ function cleanHints(rows: Raw[], pattern: string): { hints?: Hint[] } {
 
 // Gemini đôi khi chép pattern vào đề ("Were it not for sự hỗ trợ…"), lộ luôn đáp án
 const ENGLISH = /\b(?:were|would|the|for|not|with)\b/i
+/** Đề lẫn tiếng Anh, hoặc cả câu là tiếng Anh: câu tiếng Việt thì phần lớn các chữ có dấu */
+function hasEnglish(raw: string): boolean {
+  const vi = raw.normalize('NFC') // dấu tách rời thì "thế" bị đọc thành "the"
+  const all = vi.split(/\s+/)
+  const marked = all.filter((w) => /[đ\u0300-\u036f]/i.test(w.normalize('NFD')))
+  return ENGLISH.test(vi) || (all.length > 3 && marked.length < all.length * 0.3)
+}
 
 /** Một câu AI vừa ra, kèm gợi ý. Câu lẫn tiếng Anh thì vi rỗng, coi như chưa ra câu: "Câu tiếng Việt. || di sản văn hoá = cultural heritage (n); khám phá = explore (v)" */
 function readTask(s: Seed, full: string): Task {
@@ -89,8 +97,8 @@ function readTask(s: Seed, full: string): Task {
     const m = x.match(/^(.+?)\s*[=→]\s*([^(]+?)\s*(?:\(([^)]*)\))?[\s."”]*$/)
     return m ? { vi: m[1], word: m[2], pos: m[3] } : {}
   })
-  const sentence = cleanSentence(vi).normalize('NFC') // dấu tách rời thì "thế" bị đọc thành "the"
-  return { ...s, vi: ENGLISH.test(sentence) ? '' : sentence, ...cleanHints(rows, s.pattern) }
+  const sentence = cleanSentence(vi).normalize('NFC')
+  return { ...s, vi: hasEnglish(sentence) ? '' : sentence, ...cleanHints(rows, s.pattern) }
 }
 
 function seed(r: Raw): Seed | null {
@@ -124,7 +132,7 @@ export function parsePractice(raw: unknown): PracticeRequest | null {
     return s && vi && answer
       ? { ...s, vi, answer, ...cleanHints(list(a.hints), s.pattern), ...(a.redo === true ? { redo: true } : {}) } : null
   })
-  if (!next || !answers.length || answers.length > MAX_TASKS || answers.includes(null)) return null
+  if (!next || !answers.length || answers.length > MAX_ANSWERS || answers.includes(null)) return null
   return { kind: 'submit', answers: answers as Answer[], next }
 }
 
@@ -216,16 +224,16 @@ export function buildReply(p: PracticeRequest, parts: Part[]): PracticeReply {
   const results = parts.flatMap((x) => x.results)
   // Nhiều phần thì mỗi phần góp 2 cấu trúc, bỏ cái trùng tên
   const structures = parts.flatMap((x) => (parts.length > 1 ? x.structures.slice(0, 2) : x.structures))
-  // Lượt sau không dài hơn số câu đang luyện (ít nhất 2): câu chưa đạt chiếm chỗ trước, còn chỗ mới ra câu mới
-  const size = Math.max(2, p.answers.length, p.next.length)
-  const redo = results.filter((r) => !r.passed).map((r): Task => ({
+  // Luôn ra đủ số câu mới đã chọn; câu chưa đạt làm thêm bên cạnh, miễn cả lượt sau còn nộp được trong một lần
+  // Đề do bản cũ ra nhầm bằng tiếng Anh thì không bắt làm lại
+  const redo = results.filter((r) => !r.passed && !hasEnglish(r.vi)).map((r): Task => ({
     no: r.no, vi: r.vi, pattern: r.pattern, meaning: r.meaning, example: r.example, topic: r.topic, level: r.level,
     ...(r.hints ? { hints: r.hints } : {}), redo: true,
   }))
   return {
     kind: 'review', results,
     structures: structures.filter((s, i) => structures.findIndex((x) => x.name.toLowerCase() === s.name.toLowerCase()) === i),
-    tasks: [...redo, ...fresh].slice(0, size),
+    tasks: [...redo.slice(0, MAX_ANSWERS - fresh.length), ...fresh],
   }
 }
 

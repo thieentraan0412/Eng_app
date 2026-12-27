@@ -101,18 +101,29 @@ export function nextSeeds(lib: Library, setup: PracticeSetup, messages: ChatMess
   })
 }
 
+/** Số câu mỗi lượt đã chọn trong chính cuộc trò chuyện này: lần xin câu mới gần nhất. null = không còn thấy tin đó */
+function countOf(messages: ChatMessage[]): number | null {
+  const asked = messages.flatMap((m) => (m.role === 'user' && m.data.practice ? [m.data.practice] : []))
+  const start = asked.filter((p) => p.kind === 'new').at(-1)
+  if (start) return 'seeds' in start ? start.seeds.length : 1
+  const last = asked.at(-1) // cuộc trò chuyện quá dài, tin đầu chưa tải: theo lần nộp gần nhất
+  return last?.kind === 'submit' ? [last.next].flat().length : null
+}
+
 /**
- * Câu ra tiếp khi nộp bài. Lựa chọn cũ có thể không còn pattern nào (vừa ẩn bớt ở mục
+ * Câu ra tiếp khi nộp bài, đủ số câu đã chọn lúc bắt đầu. Lựa chọn cũ có thể không còn pattern nào (vừa ẩn bớt ở mục
  * Tài liệu): lấy rộng ra, hết sạch thì ra lại pattern đang làm, để bài vẫn nộp được.
  */
 export function seedsAfter(lib: Library, tasks: PracticeTask[], messages: ChatMessage[]): PracticeSeed[] {
   const { pattern, meaning, example, topic, level } = tasks[tasks.length - 1]
-  const setup = loadSetup(lib)
+  const saved = loadSetup(lib)
+  const setup = { ...saved, count: countOf(messages) ?? saved.count }
   for (const choice of [setup, { ...ANY, count: setup.count }]) {
     const seeds = nextSeeds(lib, choice, messages)
     if (seeds.length) return seeds
   }
-  return [{ no: nextNo(messages), pattern, meaning, example, topic, level }]
+  const first = nextNo(messages)
+  return Array.from({ length: setup.count }, (_, i) => ({ no: first + i, pattern, meaning, example, topic, level }))
 }
 
 const oneOrAll = (seeds: PracticeSeed[]) => (seeds.length === 1 ? seeds[0] : seeds)

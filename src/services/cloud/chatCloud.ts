@@ -73,7 +73,7 @@ export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
-  data: { vocab?: VocabItem[]; stopped?: boolean; cut?: boolean; practice?: Practice }
+  data: { vocab?: VocabItem[]; stopped?: boolean; cut?: boolean; practice?: Practice; study?: unknown } // study: xem vocabStudy.ts
   created_at: string
 }
 
@@ -168,6 +168,23 @@ export async function deleteThread(id: string): Promise<void> {
   if (error) throw error
 }
 
+/** Mã lỗi của Edge Function: do máy chủ trả về, không tới được máy chủ thì là 'network' */
+async function invokeError(error: unknown): Promise<ChatError> {
+  const res = (error as { context?: unknown }).context
+  if (!(res instanceof Response)) return new ChatError('network')
+  const body = (await res.json().catch(() => null)) as { error?: string } | null
+  return new ChatError(body?.error ?? 'server')
+}
+
+/** Lưu (ghi đè) một buổi học từ vựng thành cuộc trò chuyện */
+export async function saveStudy(userId: string, threadId: string, title: string, study: unknown): Promise<void> {
+  // Vừa đổi tài khoản: đừng ghi buổi học của người trước vào tài khoản mới
+  const { data } = await supabase.auth.getSession()
+  if (data.session?.user.id !== userId) throw new ChatError('unauthorized')
+  const { error } = await supabase.functions.invoke('chat', { body: { threadId, title, study } })
+  if (error) throw await invokeError(error)
+}
+
 /**
  * Gửi một tin và nhận câu trả lời chạy dần qua onText.
  * Gửi lại cùng threadId + messageId là "Thử lại": máy chủ không tạo tin trùng.
@@ -179,14 +196,7 @@ export async function sendMessage(
   signal: AbortSignal,
 ): Promise<ChatMessage> {
   const { data, error } = await supabase.functions.invoke('chat', { body: input, signal })
-  if (error) {
-    const res: unknown = (error as { context?: unknown }).context
-    if (res instanceof Response) {
-      const body = (await res.json().catch(() => null)) as { error?: string } | null
-      throw new ChatError(body?.error ?? 'server')
-    }
-    throw new ChatError('network')
-  }
+  if (error) throw await invokeError(error)
   const stream = (data as Response).body
   if (!stream) throw new ChatError('server')
 

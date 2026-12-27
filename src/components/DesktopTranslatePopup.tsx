@@ -38,8 +38,8 @@ import '../styles/desktoptranslate.css'
 //   Thẻ nhiều nguồn, đều tra online: mỗi nguồn một khối gập/mở được, trạng thái riêng.
 //     Từ đơn: Google Dịch · MyMemory · Đồng nghĩa · Anh–Anh & ví dụ
 //     Câu/cụm: Google Dịch · MyMemory
-//   Bấm một dòng nghĩa bất kỳ để đổ vào ô "Nghĩa lưu" (kèm từ loại: "(n) sự bảo vệ"),
-//   rồi Lưu vào bộ từ. Từ đồng nghĩa nào được chọn thì lưu chung trong thẻ của từ đó.
+//   Bấm một hay nhiều nghĩa để đổ vào ô "Nghĩa lưu" (kèm từ loại: "(v) áp đặt, bắt buộc"),
+//   bấm lại thì bỏ; câu dài chỉ chọn một bản dịch. Rồi Lưu vào bộ từ. Từ đồng nghĩa nào được chọn thì lưu chung trong thẻ của từ đó.
 // Mockup: EngMaster_Redesign/13-dich-nhanh
 // ============================================================
 
@@ -287,6 +287,18 @@ function TranslateIcon({ onPrefetch, onOpen }: { onPrefetch: () => void; onOpen:
 
 type Sources = ReturnType<typeof useSources>
 
+interface Meaning {
+  text: string
+  pos?: string
+}
+
+// Ô Nghĩa lưu người dùng đã sửa tay: tìm / bỏ một nghĩa trong chuỗi "áp đặt, bắt buộc".
+// So cả cụm giữa hai dấu phẩy vì bản thân một nghĩa cũng có thể chứa dấu phẩy.
+const fenced = (s: string) => `, ${s.trim().replace(/\s*[,;]\s*/g, ', ')}, `
+const hasMeaning = (all: string, one: string) => fenced(all).includes(fenced(one))
+const dropMeaning = (all: string, one: string) =>
+  fenced(all).replace(fenced(one), ', ').replace(/^, |, $/g, '')
+
 function TranslateCard({
   text,
   src,
@@ -306,7 +318,8 @@ function TranslateCard({
   const isWord = src.kind === 'word'
   const headword = isWord ? src.query.toLowerCase() : src.query
 
-  const [picked, setPicked] = useState<{ text: string; pos?: string } | null>(null) // nghĩa vừa bấm
+  const isSentence = /[.!?]["”’)]?$/.test(text.trim()) || src.words.length > 6
+  const [picked, setPicked] = useState<Meaning[]>([]) // các nghĩa đã bấm, theo thứ tự bấm
   const [typed, setTyped] = useState<string | null>(null) // chữ tự gõ trong ô Nghĩa lưu
   const [synPicked, setSynPicked] = useState<string[]>([]) // từ đồng nghĩa lưu kèm (synKey)
   const [synReady, setSynReady] = useState(true) // false = DB chưa có cột để lưu
@@ -373,17 +386,19 @@ function TranslateCard({
   }, [src.senses, src.enGroups])
   const inPos = (p: string) => posFilter === 'all' || posFilter === p
 
-  // Ô Nghĩa lưu: chữ tự gõ > nghĩa vừa bấm > bản dịch chính (Google; Google xong mà không
+  // Ô Nghĩa lưu: chữ tự gõ > các nghĩa đã bấm > bản dịch chính (Google; Google xong mà không
   // có thì MyMemory). Trừ chữ tự gõ, nghĩa luôn kèm từ loại; bản dịch chính chưa chắc thuộc
   // loại nào thì theo loại đang lọc.
   const main =
     src.google.status === 'loading'
       ? undefined
       : [src.google, src.mymemory].find((r) => r.status === 'ok' && !r.unchanged)?.text
-  const chosen: { text: string; pos?: string } = picked ?? { text: main ?? '' }
-  const tags = chosen.pos ? [chosen.pos] : src.posOf(chosen.text)
-  const vi =
-    typed ?? withPos(chosen.text, posFilter === 'all' || tags.length === 1 ? tags : [posFilter])
+  const tagsOf = (m: Meaning) => {
+    const tags = m.pos ? [m.pos] : src.posOf(m.text)
+    return posFilter === 'all' || tags.length === 1 ? tags : [posFilter]
+  }
+  const chosen: Meaning[] = picked.length > 0 ? picked : [{ text: main ?? '' }]
+  const vi = typed ?? withPos(chosen.map((m) => m.text).join(', '), sortPos(chosen.flatMap(tagsOf)))
 
   // Từ loại lưu kèm: đúng nhãn trong ô (kể cả khi người dùng sửa nhãn). Không có nhãn thì
   // loại đang lọc > loại suy ra từ nghĩa trong ô > loại đầu
@@ -391,10 +406,30 @@ function TranslateCard({
   const activePos =
     label.pos[0] ?? (posFilter !== 'all' ? posFilter : src.posOf(label.text)[0] ?? posList[0])
 
+  const isPicked = (value: string) =>
+    typed !== null ? hasMeaning(label.text, value) : picked.some((m) => m.text === value)
+
+  // Bấm nghĩa: chưa có thì thêm, có rồi thì bỏ. Nghĩa bấm đầu tiên thay bản dịch chính điền sẵn.
   const pick = (value: string, pos?: string) => {
-    setPicked({ text: value, pos })
-    setTyped(null)
     setSaved(false)
+    const on = isPicked(value)
+    if (isSentence) {
+      setTyped(null)
+      setPicked(on ? [] : [{ text: value, pos }])
+    } else if (typed !== null && label.text) {
+      // Ô đang có chữ tự gõ -> thêm / bớt ngay trong đó, không xoá chữ của người dùng.
+      // Người dùng đã bỏ nhãn từ loại thì không tự ghi lại.
+      const tags = on || label.pos.length === 0 ? [] : tagsOf({ text: value, pos })
+      setTyped(
+        withPos(
+          on ? dropMeaning(label.text, value) : `${label.text.replace(/[\s,;]+$/, '')}, ${value}`,
+          sortPos([...label.pos, ...tags]),
+        ),
+      )
+    } else {
+      setTyped(null)
+      setPicked(on ? picked.filter((m) => m.text !== value) : [...picked, { text: value, pos }])
+    }
   }
 
   const synGroups = src.synonyms ?? []
@@ -404,7 +439,11 @@ function TranslateCard({
     setPosFilter(p)
     // Đổi từ loại -> ô Nghĩa lưu nhận tối đa 3 nghĩa của loại đó (như popup cũ)
     const g = src.senses.find((x) => x.pos === p)
-    if (p !== 'all' && g) pick(g.vis.slice(0, 3).join(', '), p)
+    if (p !== 'all' && g) {
+      setPicked(g.vis.slice(0, 3).map((v) => ({ text: v, pos: p })))
+      setTyped(null)
+      setSaved(false)
+    }
   }
 
   const toggleSection = (id: SourceId, open: boolean, empty: boolean) => {
@@ -484,9 +523,16 @@ function TranslateCard({
     <button
       type="button"
       key={`${opts.pos ?? ''}|${value}`}
-      className={`dt-pick${opts.className ? ` ${opts.className}` : ''}${picked?.text === value ? ' is-picked' : ''}`}
+      className={`dt-pick${opts.className ? ` ${opts.className}` : ''}${isPicked(value) ? ' is-picked' : ''}`}
+      aria-pressed={isPicked(value)}
       onClick={() => pick(value, opts.pos)}
-      title="Bấm để dùng nghĩa này khi lưu"
+      title={
+        isPicked(value)
+          ? 'Bấm để bỏ nghĩa này'
+          : isSentence
+            ? 'Bấm để dùng nghĩa này khi lưu'
+            : 'Bấm để lưu nghĩa này, chọn được nhiều nghĩa'
+      }
     >
       {opts.children ?? value}
     </button>
@@ -697,8 +743,6 @@ function TranslateCard({
     sections.push({ id: 'en', status: st, state, body })
   }
 
-  const isSentence = /[.!?]["”’)]?$/.test(text.trim()) || src.words.length > 6
-
   return (
     <div
       className="dt-root"
@@ -856,10 +900,10 @@ function TranslateCard({
             <input
               className="dt-input"
               value={vi}
-              placeholder="Bấm một nghĩa ở trên hoặc tự gõ"
+              placeholder={isSentence ? 'Bấm một bản dịch ở trên hoặc tự gõ' : 'Bấm một hay nhiều nghĩa ở trên hoặc tự gõ'}
               onChange={(e) => {
                 setTyped(e.target.value)
-                setPicked(null)
+                setPicked([])
                 setSaved(false) // sửa lại sau khi lưu -> cho lưu tiếp
               }}
               onKeyDown={(e) => {

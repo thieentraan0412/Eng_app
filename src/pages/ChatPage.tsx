@@ -19,7 +19,7 @@ import { isMissingSchema } from '../services/cloud/cloudError'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
 import { usePracticeLibrary } from '../services/practiceLibrary'
 import { unlockSpeech } from '../services/tts'
-import { study, useStudy, wordsLeft } from '../services/vocabStudy'
+import { isStudy, study, useStudy, wordsLeft } from '../services/vocabStudy'
 import '../styles/chat.css'
 import type { PageKey } from './pages'
 
@@ -40,7 +40,6 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
   const [setup, setSetup] = useState<'write' | 'study' | null>(null) // bảng chọn bài đang mở trên ô nhập
   const { lib } = usePracticeLibrary(user?.id)
   const lesson = useStudy(user?.id)
-  const [lessonOpen, setLessonOpen] = useState(lesson !== null) // lượt học từ vựng thay chỗ khung chat
   const [decks, setDecks] = useState<Deck[]>([])
   const [noticeOk, setNoticeOk] = useState(() => localStorage.getItem(NOTICE_KEY) === '1')
   const [deleting, setDeleting] = useState<ChatThread | null>(null)
@@ -69,11 +68,20 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
     }
   }, [listOpen])
 
+  // Cuộc trò chuyện là một buổi học từ vựng: tải xong bản mới nhất thì mở lại buổi đó
+  const fresh = s.loadingId !== s.activeId && s.messagesError === null
+  const savedStudy = s.activeId ? s.messages[s.activeId]?.find((m) => isStudy(m.data.study))?.data.study : undefined
+  useEffect(() => {
+    if (userId && fresh && isStudy(savedStudy)) study.open(userId, savedStudy)
+  }, [userId, fresh, savedStudy])
+
   const cancelDelete = useCallback(() => setDeleting(null), [])
 
   if (!userId || s.userId !== userId) return null
 
-  const messages = s.activeId ? (s.messages[s.activeId] ?? []) : []
+  const studyOpen = lesson !== null && lesson.threadId === s.activeId // buổi học thay chỗ khung chat
+  // Buổi học đang được mở lại: chờ, đừng hiện các tin nộp bài bên trong
+  const messages = s.activeId && !savedStudy ? (s.messages[s.activeId] ?? []) : []
   const here = s.pending !== null && s.pending.threadId === s.activeId
   const loading = s.activeId !== null && s.loadingId === s.activeId && messages.length === 0
   const openId = openTaskId(messages)
@@ -92,26 +100,24 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
     chat.send(submitText(answers), submitRequest(answers, seedsAfter(lib, tasks, messages)))
   }
 
-  const studyOpen = lessonOpen && lesson !== null
   const learning = lesson !== null && !lesson.done
   /** Đang học dở thì học tiếp, không thì mở bảng chọn bộ từ */
   const openStudy = () => {
-    if (learning) setLessonOpen(true)
+    if (learning) pick(lesson.threadId)
     else newLesson()
   }
   const newLesson = () => {
+    pick(null)
     study.close()
-    setLessonOpen(false)
     setSetup('study')
   }
 
-  const title = s.threads?.find((t) => t.id === s.activeId)?.title ?? 'Cuộc trò chuyện mới'
+  const title = s.threads?.find((t) => t.id === s.activeId)?.title ?? (studyOpen ? 'Học từ vựng' : 'Cuộc trò chuyện mới')
 
   const pick = (id: string | null) => {
     chat.select(id)
     setListOpen(false)
     setSetup(null)
-    setLessonOpen(false)
     setActionError('')
   }
 
@@ -129,7 +135,7 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
     setDeleteBusy(true)
     setActionError('')
     try {
-      await chat.remove(deleting.id)
+      await study.remove(deleting.id, () => chat.remove(deleting.id))
     } catch {
       setActionError('Chưa xóa được cuộc trò chuyện. Kiểm tra mạng rồi thử lại.')
     }
@@ -142,9 +148,9 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
       <div className="chat-scrim" onClick={() => setListOpen(false)} />
       <section className="chat-main" aria-label="Khung nhắn tin">
         <header className="chat-head">
-          <h1 title={studyOpen ? undefined : title}>{studyOpen ? 'Học từ vựng' : title}</h1>
+          <h1 title={title}>{title}</h1>
           {studyOpen ? (
-            <button type="button" className="btn small" onClick={() => setLessonOpen(false)}>
+            <button type="button" className="btn small" onClick={() => pick(null)}>
               Về trò chuyện
             </button>
           ) : (
@@ -207,7 +213,7 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
         )}
 
         {studyOpen ? (
-          <VocabStudy session={lesson} onNew={newLesson} onOpenThread={pick} onLeave={() => setLessonOpen(false)} />
+          <VocabStudy session={lesson} onNew={newLesson} onLeave={() => pick(null)} />
         ) : (
           <>
             <MessageList
@@ -273,9 +279,7 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
               <StudySetup
                 onStart={(deckName, cards, choice) => {
                   unlockSpeech() // Safari chỉ cho tự đọc sau một lượt đọc nằm trong thao tác bấm
-                  study.start(userId, deckName, cards, choice)
-                  setSetup(null)
-                  setLessonOpen(true)
+                  pick(study.start(userId, deckName, cards, choice))
                 }}
                 onClose={() => setSetup(null)}
               />

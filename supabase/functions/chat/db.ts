@@ -8,6 +8,7 @@ export interface MessageData {
   stopped?: boolean // người dùng bấm Dừng giữa chừng
   cut?: boolean // hết độ dài cho phép
   practice?: Practice // luyện viết câu: ở cả tin của người dùng lẫn câu trả lời
+  study?: unknown // cả buổi Học từ vựng, do app soạn và đọc lại (src/services/vocabStudy.ts)
 }
 
 export interface MessageRow {
@@ -40,6 +41,8 @@ export interface ChatDb {
   recentMessages(threadId: string, userId: string): Promise<MessageRow[]>
   saveAnswer(threadId: string, userId: string, content: string, data: MessageData): Promise<MessageRow>
   deleteMessage(id: string, userId: string): Promise<void>
+  /** Ghi đè buổi học từ vựng: mỗi cuộc trò chuyện một dòng, id trùng id cuộc trò chuyện. */
+  saveStudy(threadId: string, userId: string, title: string, study: unknown): Promise<void>
   /** Ghi một lần gọi AI để trang Thống kê tính lượt còn lại. */
   saveAiCall(row: AiCallRow): Promise<void>
 }
@@ -103,6 +106,22 @@ export function supabaseDb(client: SupabaseClient): ChatDb {
     async deleteMessage(id, userId) {
       const { error } = await client.from('chat_messages').delete().eq('id', id).eq('user_id', userId)
       check(error)
+    },
+    async saveStudy(threadId, userId, title, study) {
+      const old = await client
+        .from('chat_messages').update({ data: { study } })
+        .eq('id', threadId).eq('thread_id', threadId).eq('user_id', userId).select('id')
+      check(old.error)
+      if (!old.data?.length) {
+        const { error } = await client.from('chat_messages').insert(
+          { id: threadId, thread_id: threadId, user_id: userId, role: 'assistant', content: title, data: { study } },
+        )
+        check(error)
+      }
+      const touched = await client
+        .from('chat_threads').update({ updated_at: new Date().toISOString() })
+        .eq('id', threadId).eq('user_id', userId)
+      check(touched.error)
     },
     async saveAiCall(row) {
       const { error } = await client.from('ai_usage').insert(row)

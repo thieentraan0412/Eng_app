@@ -293,11 +293,11 @@ App chọn pattern (105 mục trong `src/data/task2Patterns.ts`) và chủ đề
 
 1. **Chấm điểm** từng câu trên thang 10 (từ 8 là đạt): lỗi, điểm tốt, câu hoàn chỉnh, câu nâng cấp.
 2. **Cấu trúc cần học** rút ra từ bài.
-3. **Bài tập tiếp theo:** câu chưa đạt để viết lại, kèm một câu mới; viết đủ mới nộp được. Nếu cả hai câu cũ đều chưa đạt thì làm lại hai câu đó trước.
+3. **Bài tập tiếp theo:** câu chưa đạt để viết lại, kèm đủ số câu mới đã chọn; viết đủ mới nộp được.
 
 **Chủ đề, nhóm pattern, mức độ** đều chọn được một hoặc nhiều, không tick gì là lấy tất cả. Chọn nhiều chủ đề thì các câu lần lượt xen kẽ giữa những chủ đề đó; pattern thì ưu tiên cái ít luyện nhất trong các nhóm và mức độ đã chọn.
 
-**Số câu mỗi lượt** chọn 1-5, 10, 15 hoặc 20 (mặc định 1). Các câu trong một lượt khác pattern và chủ đề nhau. Lượt sau giữ đúng số câu đó: câu chưa đạt chiếm chỗ trước, còn chỗ mới ra câu mới. Chọn 1 câu mà chưa đạt thì lượt sau có 2 câu như trước.
+**Số câu mỗi lượt** chọn 1-5, 10, 15 hoặc 20 (mặc định 1). Các câu trong một lượt khác pattern và chủ đề nhau. Lượt sau luôn ra đúng số câu mới đã chọn lúc bắt đầu cuộc trò chuyện, câu chưa đạt làm lại thì cộng thêm. Một lần nộp nhiều nhất 40 câu; vượt quá thì bớt câu làm lại.
 
 - Chấm 1-2 câu: Groq trước. Từ 3 câu: Gemini trước, vì Groq (8.000 token/phút) có lúc bị cắt giữa chừng.
 - Trên 5 câu: chia mỗi lượt gọi AI chấm 5 câu, chạy song song rồi gộp lại, nên bài 20 câu tốn 4 lượt gọi. Phần nào lỗi thì chỉ gọi lại phần đó; một phần lỗi hẳn thì cả bài báo bận, không lưu bài chấm thiếu.
@@ -314,8 +314,13 @@ Bài lưu trong `chat_messages.data.practice`, không cần sửa database.
 - [ ] Chạy bộ thử với Groq khi có lượt mới (ngày 24/12/2026 đã hết 100 lượt/ngày)
 - [x] Chọn nhiều câu một lượt (26/12/2026)
 - [x] Gợi ý từ khó cho từng câu, lưu được vào bộ từ (26/12/2026)
-- [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard (bản có phiếu nộp bài, chọn nhiều câu và gợi ý từ khó)
+- [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard (bản có phiếu nộp bài, chọn nhiều câu, gợi ý từ khó và luôn ra đủ số câu mới)
 - [ ] **(Bạn)** Luyện thử vài câu bằng tài khoản thật
+
+**Học từ vựng lưu vào hộp chat:** mỗi buổi học là một cuộc trò chuyện, có ở cột bên ngay khi bắt đầu; bấm vào thì học tiếp, xem lại bài đã chấm hoặc kết quả. App gửi `{threadId, title, study}`, Edge Function ghi đè một dòng `chat_messages` (id trùng id cuộc trò chuyện, `data.study`), không gọi AI. Không cần sửa database.
+
+- [x] Lưu và mở lại buổi học từ vựng (27/12/2026)
+- [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard
 
 ### Bước 4c. Hạn mức AI còn lại ở trang Thống kê
 
