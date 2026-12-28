@@ -67,6 +67,7 @@ const DRAG_THRESHOLD = 6 // px: kéo xa hơn mức này mới coi là bôi chọ
 const TRIGGER_DEBOUNCE = 450 // ms: chống kích hoạt dồn dập
 const COPY_WAIT = 180 // ms: chờ app đích ghi clipboard sau Ctrl+C
 const RELEASE_WAIT = 60 // ms: chờ app đích nhận xong key-up của phím tắt
+const SETTLE_WAIT = 240 // ms: chờ thêm nếu có app đang ghi dở clipboard (COPY_WAIT + cái này < TRIGGER_DEBOUNCE)
 
 // Kích thước (DIP). Cửa sổ rộng hơn nút/thẻ một lề để đổ bóng không bị cắt.
 const ICON_SIZE = 32
@@ -155,17 +156,37 @@ function pointInPopup(): boolean {
   return p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height
 }
 
+const clipboardHasImage = () => clipboard.availableFormats().some((f) => f.startsWith('image/'))
+
 // Lấy chữ đang bôi chọn qua clipboard (vô hình: đặt sentinel rồi trả clipboard cũ)
 async function grabSelection(): Promise<string | null> {
   const prev = clipboard.readText()
-  clipboard.writeText(SENTINEL)
+  // Clipboard đang là ảnh (vừa chụp màn hình) thì readText() trả về '' — trả lại '' là
+  // xoá mất ảnh người dùng sắp dán, nên phải giữ chính tấm ảnh.
+  const prevImage = !prev && clipboardHasImage() ? clipboard.readImage() : null
+  if (prevImage?.isEmpty()) return null // không đọc được ảnh để trả lại -> đừng đụng vào
+  // Chưa có chữ nào thì khỏi cần sentinel: thấy chữ tức là Ctrl+C đã ăn. Nhờ vậy những
+  // lần kéo chuột không bôi trúng chữ sẽ không động gì tới ảnh/file đang copy.
+  if (prev) clipboard.writeText(SENTINEL)
   // Hook bắt cả phím Ctrl+C do chính ta mô phỏng; đừng để nó ẩn biểu tượng vừa hiện
   ignoreKeysUntil = Date.now() + COPY_WAIT + 400
   sendCopy()
   await wait(COPY_WAIT)
+  // Trước đó có nội dung mà giờ trống trơn: app khác vừa xoá clipboard và đang ghi dở (nén
+  // ảnh chụp mất cả trăm ms). Chờ nó xong, không thì lại đè lên ảnh nó sắp ghi.
+  if (prev || prevImage) {
+    for (let t = 0; t < SETTLE_WAIT && clipboard.availableFormats().length === 0; t += 20) await wait(20)
+  }
   const cur = clipboard.readText()
   // Trả lại clipboard cũ để không làm phiền người dùng
-  clipboard.writeText(prev)
+  if (!cur && clipboardHasImage()) {
+    // Đang là ảnh: hoặc ảnh cũ còn nguyên, hoặc ảnh mới do app khác vừa ghi vào giữa chừng
+    // (kéo chọn vùng để chụp màn hình cũng là một cử chỉ kéo) -> cả hai đều không được đè.
+  } else if (prevImage) {
+    clipboard.write({ image: prevImage })
+  } else if (prev || cur) {
+    clipboard.writeText(prev)
+  }
   log('grabSelection: cur=', JSON.stringify(cur).slice(0, 60))
   if (cur && cur !== SENTINEL) return cur.trim()
   return null // copy không ra chữ (kéo file, di chuyển cửa sổ, vùng chọn rỗng…)
