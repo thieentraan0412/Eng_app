@@ -28,7 +28,7 @@ type View =
   | { kind: 'loading' }
   // Dịch vụ CÓ trả lời nhưng không ra nghĩa để lưu (gõ sai, tên riêng, viết tắt)
   | { kind: 'note'; text: string }
-  | { kind: 'error' } // không dịch vụ nào trả lời -> đúng là mất mạng
+  | { kind: 'error'; limited?: boolean } // không dịch vụ nào trả lời: mất mạng, hoặc bị chặn vì gọi quá nhiều
   | null
 
 interface SaveEntry {
@@ -98,7 +98,7 @@ export default function TranslatePopup({ onSave }: Props) {
     translateSenses(word).then((list) => {
       if (!cancelled) setSenses(groupSensesByPos(list))
     })
-    lookupWordDetails(word).then((d) => {
+    lookupWordDetails(word, { usagesVi: false }).then((d) => {
       if (cancelled) return
       setPhonetic(d.phonetic)
       setDictPos(d.groups.filter((g) => g.usages.length > 0).map((g) => g.pos))
@@ -214,7 +214,7 @@ export default function TranslatePopup({ onSave }: Props) {
             kind: 'note',
             text: `Không tìm thấy nghĩa tiếng Việt của “${text}”. Có thể là chữ gõ sai, tên riêng hoặc viết tắt.`,
           })
-        else setView({ kind: 'error' })
+        else setView({ kind: 'error', limited: o.status === 'limited' })
       })
       .catch(() => !cancelled && setView({ kind: 'error' }))
     return () => {
@@ -322,7 +322,9 @@ export default function TranslatePopup({ onSave }: Props) {
       {view.kind === 'error' && (
         <>
           <div className="tp-vi tp-empty">
-            Không kết nối được dịch vụ dịch. Kiểm tra mạng rồi thử lại.
+            {view.limited
+              ? 'Dịch vụ dịch đang tạm giới hạn lượt gọi. Đợi ít phút rồi thử lại.'
+              : 'Không kết nối được dịch vụ dịch. Kiểm tra mạng rồi thử lại.'}
           </div>
           <button className="btn small full" onClick={() => setAttempt((n) => n + 1)}>
             Thử lại

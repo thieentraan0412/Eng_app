@@ -1,5 +1,6 @@
 import rawDict from '../data/dictionary.json'
 import { shortPos } from './enrich'
+import { askGoogle } from './googleTranslate'
 
 // ============================================================
 // TranslationService — tra từ Anh→Việt bằng từ điển tĩnh (offline).
@@ -121,11 +122,12 @@ export type TranslateOutcome =
   // hoặc câu vốn đã là tiếng đích) — màn hình cần nói rõ vì sao chữ không đổi.
   | { status: 'ok'; text: string; unchanged?: boolean }
   | { status: 'no-meaning' } // gọi được dịch vụ, nhưng không có nghĩa nào khác chữ gốc
+  | { status: 'limited' } // dịch vụ đang chặn vì gọi quá nhiều, mạng vẫn bình thường
   | { status: 'unreachable' } // không dịch vụ nào trả lời
 
 // reached = dịch vụ có trả lời tử tế (dù nghĩa có dùng được hay không)
 // echo    = dịch vụ trả lại đúng chữ gốc (giữ lại để outcomeOf quyết định)
-// limited = dịch vụ từ chối vì đã hết lượt miễn phí trong ngày
+// limited = dịch vụ từ chối vì gọi quá nhiều hoặc đã hết lượt miễn phí
 type RawTranslation = { reached: boolean; text: string | null; echo?: string; limited?: boolean }
 
 function outcomeOf(source: string, ...tries: RawTranslation[]): TranslateOutcome {
@@ -133,7 +135,8 @@ function outcomeOf(source: string, ...tries: RawTranslation[]): TranslateOutcome
   const echoed = tries.find((t) => t.echo)
   if (echoed?.echo && keepAsIs(source))
     return { status: 'ok', text: echoed.echo, unchanged: true }
-  return tries.some((t) => t.reached) ? { status: 'no-meaning' } : { status: 'unreachable' }
+  if (tries.some((t) => t.reached)) return { status: 'no-meaning' }
+  return { status: tries.some((t) => t.limited) ? 'limited' : 'unreachable' }
 }
 
 // Dịch online — dịch được mọi từ và cả câu. Cần internet.
@@ -272,8 +275,8 @@ function lemmaCandidates(word: string): { lemma: string; pos: string[] }[] {
 }
 
 // Cùng một từ thường được tra đa nghĩa hai lần gần như cùng lúc (thẻ dịch khi bôi
-// chữ gọi hàm này, lookupWordDetails cũng gọi). Endpoint gtx của Google chặn IP
-// gửi quá dày (HTTP 429), nên dùng chung một request. Chỉ giữ kết quả có nghĩa:
+// chữ gọi hàm này, lookupWordDetails cũng gọi). Google chặn IP gửi quá dày
+// (HTTP 429), nên dùng chung một request. Chỉ giữ kết quả có nghĩa:
 // mảng rỗng có thể là lỗi mạng -> lần sau tra lại. Trả bản sao để nơi gọi sửa
 // mảng thoải mái mà không làm hỏng cache.
 const sensesCache = new Map<string, Promise<OnlineSense[]>>()
@@ -317,32 +320,9 @@ async function lookupSenses(word: string): Promise<OnlineSense[]> {
   return senses
 }
 
-// Một lượt hỏi lấy cả bảng nghĩa (dt=bd) lẫn các nhóm từ đồng nghĩa (dt=ss), giữ lại cho
-// hai nơi cùng dùng. null = không gọi được.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const googleDictCache = new Map<string, Promise<any[] | null>>()
-
-function googleDictionary(word: string) {
-  let request = googleDictCache.get(word)
-  if (!request) {
-    request = fetchWithTimeout(
-      'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&dt=bd&dt=ss&q=' +
-        encodeURIComponent(word),
-    )
-      .then((res) => (res.ok ? res.json() : null))
-      .catch(() => null)
-      .then((data) => {
-        if (!Array.isArray(data)) googleDictCache.delete(word)
-        return Array.isArray(data) ? data : null
-      })
-    googleDictCache.set(word, request)
-    if (googleDictCache.size > SENSES_CACHE_MAX) {
-      const oldest = googleDictCache.keys().next().value
-      if (oldest !== undefined) googleDictCache.delete(oldest)
-    }
-  }
-  return request
-}
+// Một lượt hỏi lấy cả bảng nghĩa lẫn các nhóm từ đồng nghĩa; askGoogle nhớ lại cho hai nơi
+// cùng dùng. null = không gọi được.
+const googleDictionary = async (word: string) => (await askGoogle(word, { dict: true })).data
 
 // Từ đồng nghĩa Google liệt kê, theo từ loại, giữ thứ tự. Bỏ các nhóm Google gắn nhãn cổ,
 // hiếm, văn chương, suồng sã. null = không gọi được.
@@ -434,23 +414,13 @@ function raw(value: string | undefined | null, src: string): RawTranslation {
   return { reached: true, text: t }
 }
 
-// Google Translate (endpoint gtx miễn phí, không cần key, có CORS)
-async function googleTranslateRaw(text: string): Promise<RawTranslation> {
-  try {
-    const url =
-      'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&q=' +
-      encodeURIComponent(text)
-    const res = await fetchWithTimeout(url)
-    if (!res.ok) return { reached: false, text: null }
-    const data = await res.json()
-    // data[0] = danh sách các đoạn [đoạnDịch, đoạnGốc, …] -> nối lại thành câu
-    const segs = data?.[0]
-    if (!Array.isArray(segs)) return { reached: false, text: null }
-    const vi = segs.map((s: unknown[]) => (typeof s?.[0] === 'string' ? s[0] : '')).join('')
-    return raw(vi, text)
-  } catch {
-    return { reached: false, text: null }
-  }
+// Google Translate (bản miễn phí, không cần key)
+async function googleTranslateRaw(text: string, from = 'en', to = 'vi'): Promise<RawTranslation> {
+  const { data, limited } = await askGoogle(text, { from, to })
+  // data[0] = danh sách các đoạn [đoạnDịch, đoạnGốc, …] -> nối lại thành câu
+  const segs = data?.[0]
+  if (!Array.isArray(segs)) return { reached: false, text: null, limited }
+  return raw(segs.map((s: unknown[]) => (typeof s?.[0] === 'string' ? s[0] : '')).join(''), text)
 }
 
 // MyMemory — API công khai, không cần key: tối đa 500 ký tự mỗi lần gọi và 5.000
@@ -508,7 +478,10 @@ function splitForMyMemory(text: string): string[] {
 // ---------- Dịch NGƯỢC: Việt -> Anh (dùng khi import câu tiếng Việt) ----------
 // Cần internet. Bản có lý do khi không ra chữ — xem TranslateOutcome.
 export async function translateToEnglishDetailed(text: string): Promise<TranslateOutcome> {
-  const [google, memory] = await Promise.all([googleTranslateVERaw(text), myMemoryRaw(text, 'vi|en')])
+  const [google, memory] = await Promise.all([
+    googleTranslateRaw(text, 'vi', 'en'),
+    myMemoryRaw(text, 'vi|en'),
+  ])
   return outcomeOf(text, google, memory)
 }
 
@@ -517,21 +490,4 @@ export async function translateToEnglishDetailed(text: string): Promise<Translat
 export async function translateToEnglish(text: string): Promise<string | null> {
   const outcome = await translateToEnglishDetailed(text)
   return outcome.status === 'ok' && !outcome.unchanged ? outcome.text : null
-}
-
-async function googleTranslateVERaw(text: string): Promise<RawTranslation> {
-  try {
-    const url =
-      'https://translate.googleapis.com/translate_a/single?client=gtx&sl=vi&tl=en&dt=t&q=' +
-      encodeURIComponent(text)
-    const res = await fetchWithTimeout(url)
-    if (!res.ok) return { reached: false, text: null }
-    const data = await res.json()
-    const segs = data?.[0]
-    if (!Array.isArray(segs)) return { reached: false, text: null }
-    const en = segs.map((s: unknown[]) => (typeof s?.[0] === 'string' ? s[0] : '')).join('')
-    return raw(en, text)
-  } catch {
-    return { reached: false, text: null }
-  }
 }

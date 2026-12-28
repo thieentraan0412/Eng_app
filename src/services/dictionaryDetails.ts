@@ -5,6 +5,7 @@ import {
   type PosSenses,
 } from './translation'
 import { shortPos } from './enrich'
+import { askGoogle } from './googleTranslate'
 
 export interface DictionaryUsage {
   definition: string
@@ -599,23 +600,15 @@ async function translateUsagesInOneBatch(groups: MutablePosGroup[]): Promise<voi
   const targets = batchTranslationTargets(groups)
   if (!targets.length) return
 
-  try {
-    const source = targets.map((target) => target.text).join(`\n${BATCH_SEPARATOR}\n`)
-    const response = await fetchWithTimeout(
-      'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&q=' +
-        encodeURIComponent(source),
-    )
-    if (!response.ok) return
-    const segments = translatedSegments(await response.json())
-    if (segments.length !== targets.length) return
-    targets.forEach((target, index) => {
-      const translated = segments[index]
-      if (translated && translated.toLowerCase() !== target.text.toLowerCase())
-        target.usage[target.field] = translated
-    })
-  } catch {
-    // Bản dịch chi tiết là dữ liệu bổ sung; vẫn trả định nghĩa tiếng Anh khi mất mạng.
-  }
+  // Bản dịch chi tiết là dữ liệu bổ sung; không dịch được thì vẫn trả định nghĩa tiếng Anh.
+  const source = targets.map((target) => target.text).join(`\n${BATCH_SEPARATOR}\n`)
+  const segments = translatedSegments((await askGoogle(source)).data)
+  if (segments.length !== targets.length) return
+  targets.forEach((target, index) => {
+    const translated = segments[index]
+    if (translated && translated.toLowerCase() !== target.text.toLowerCase())
+      target.usage[target.field] = translated
+  })
 }
 
 async function findEntries(
@@ -655,7 +648,7 @@ export async function dictionarySynonyms(
   return { lemma: matchedLemma?.candidate.lemma, items }
 }
 
-async function buildWordDetails(word: string): Promise<WordDetails> {
+async function buildWordDetails(word: string, usagesVi: boolean): Promise<WordDetails> {
   const [senses, { exactEntries, matchedLemma }] = await Promise.all([
     translateSenses(word),
     findEntries(word),
@@ -677,7 +670,7 @@ async function buildWordDetails(word: string): Promise<WordDetails> {
   )
 
   const groupList = [...groups.values()]
-  await translateUsagesInOneBatch(groupList)
+  if (usagesVi) await translateUsagesInOneBatch(groupList)
 
   const lemmaEntries = matchedLemma?.entries ?? []
   const phonetic =
@@ -698,29 +691,36 @@ async function buildWordDetails(word: string): Promise<WordDetails> {
   }
 }
 
-export function lookupWordDetails(word: string): Promise<WordDetails> {
+/** usagesVi: false = không dịch định nghĩa và ví dụ, cho nơi chỉ cần phiên âm và từ loại:
+ *  đỡ một lượt gọi Google. */
+export function lookupWordDetails(
+  word: string,
+  { usagesVi = true }: { usagesVi?: boolean } = {},
+): Promise<WordDetails> {
   const normalized = normalizeWord(word)
   if (!normalized || !/^[a-z]+(?:['-][a-z]+)*$/.test(normalized))
     return Promise.resolve({ word: normalized || word.trim(), groups: [] })
 
-  const cached = detailsCache.get(normalized)
+  const key = usagesVi ? normalized : `${normalized}|en`
+  const cached = detailsCache.get(key)
   if (cached) return cached
 
-  const request = buildWordDetails(normalized)
+  const request = buildWordDetails(normalized, usagesVi)
     .then((details) => {
       // Không ghim kết quả thiếu do mất mạng: lần bôi tiếp theo sẽ tự thử lại.
-      const translatedDefinitionsAreReady =
+      const ready =
         details.groups.some((group) => group.usages.length > 0) &&
-        details.groups.every((group) =>
-          group.usages.every((usage) => Boolean(usage.definitionVi)),
-        )
-      if (!translatedDefinitionsAreReady) detailsCache.delete(normalized)
+        (!usagesVi ||
+          details.groups.every((group) =>
+            group.usages.every((usage) => Boolean(usage.definitionVi)),
+          ))
+      if (!ready) detailsCache.delete(key)
       return details
     })
     .catch((): WordDetails => {
-      detailsCache.delete(normalized)
+      detailsCache.delete(key)
       return { word: normalized, groups: [] }
     })
-  detailsCache.set(normalized, request)
+  detailsCache.set(key, request)
   return request
 }

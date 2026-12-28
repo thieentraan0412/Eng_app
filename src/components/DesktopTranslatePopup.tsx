@@ -77,6 +77,7 @@ interface Translation {
   status: Status
   text?: string
   unchanged?: boolean
+  limited?: boolean // lỗi do Google chặn vì gọi quá nhiều, không phải mất mạng
 }
 
 const LOADING: Translation = { status: 'loading' }
@@ -84,7 +85,7 @@ const LOADING: Translation = { status: 'loading' }
 function toTranslation(o: TranslateOutcome): Translation {
   if (o.status === 'ok') return { status: 'ok', text: o.text, unchanged: o.unchanged }
   if (o.status === 'no-meaning') return { status: 'nomeaning' }
-  return { status: 'error' }
+  return { status: 'error', limited: o.status === 'limited' }
 }
 
 // Tải các nguồn cho một đoạn chữ. active = false thì chưa gọi mạng (biểu tượng
@@ -132,7 +133,7 @@ function useSources(text: string, active: boolean) {
     translateSenses(word)
       .then((list) => !cancelled && setSenses(groupSensesByPos(list)))
       .catch(() => !cancelled && setSenses([]))
-    lookupWordDetails(word)
+    lookupWordDetails(word, { usagesVi: false })
       .then((d) => !cancelled && setDetails({ groups: d.groups, phonetic: d.phonetic }))
       .catch(() => !cancelled && setDetails({ groups: [] }))
     return () => {
@@ -549,8 +550,8 @@ function TranslateCard({
       state = <Loading />
       body = <Skeleton />
     } else if (status === 'error') {
-      state = 'Mất kết nối'
-      body = <ErrorRow onRetry={src.retry} />
+      state = r.limited ? 'Tạm giới hạn' : 'Mất kết nối'
+      body = <ErrorRow limited={r.limited} onRetry={src.retry} />
     } else if (status === 'nomeaning') {
       state = 'Không có nghĩa'
       body = (
@@ -1165,11 +1166,13 @@ function Skeleton({ short = false }: { short?: boolean }) {
   )
 }
 
-function ErrorRow({ onRetry }: { onRetry: () => void }) {
+function ErrorRow({ limited = false, onRetry }: { limited?: boolean; onRetry: () => void }) {
   return (
     <div className="dt-err">
       <Icon name="alert" />
-      Không kết nối được dịch vụ.
+      {limited
+        ? 'Google đang tạm giới hạn lượt dịch. Đợi ít phút rồi thử lại.'
+        : 'Không kết nối được dịch vụ.'}
       <button type="button" className="dt-retry" onClick={onRetry}>
         <Icon name="refresh" />
         Thử lại

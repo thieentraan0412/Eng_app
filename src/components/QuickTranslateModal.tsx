@@ -211,7 +211,9 @@ export default function QuickTranslateModal({
         setError(
           outcome.status === 'no-meaning'
             ? noMeaningMessage(source, direction)
-            : 'Không dịch được. Hãy kiểm tra kết nối mạng và thử lại.',
+            : outcome.status === 'limited'
+              ? 'Dịch vụ dịch đang tạm giới hạn lượt gọi. Đợi ít phút rồi thử lại.'
+              : 'Không dịch được. Hãy kiểm tra kết nối mạng và thử lại.',
         )
       }
     }, 380)
