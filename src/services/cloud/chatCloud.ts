@@ -21,7 +21,7 @@ export interface PracticeSeed {
   topic: string
   level: string
 }
-/** Từ khó trong câu tiếng Việt và cách nói tiếng Anh, chỉ hiện khi bấm Gợi ý */
+/** Một cụm từ của câu tiếng Việt và cách nói tiếng Anh, chỉ hiện khi bấm Gợi ý */
 export interface PracticeHint {
   vi: string
   word: string
@@ -54,6 +54,7 @@ export interface PracticeReview {
   results: PracticeResult[]
   structures: { name: string; meaning: string; examples: string[] }[]
   tasks: PracticeTask[]
+  nextOptional?: boolean // hàm chat bản này nhận lượt nộp không kèm câu mới (next rỗng); bản cũ không có
 }
 /** Gửi kèm tin nhắn: xin câu mới, hoặc nộp bài. Một câu thì gửi thẳng, không bọc mảng: hàm chat bản cũ chỉ hiểu dạng đó. */
 export type PracticeRequest =

@@ -198,24 +198,30 @@ function PracticeReviewCard({
   )
 }
 
-function nextLine(tasks: PracticeTask[], open: boolean): string {
+/** held: số câu mới đang chờ các câu viết lại đạt hết */
+function nextLine(tasks: PracticeTask[], open: boolean, held: number): string {
   const redo = tasks.filter((t) => t.redo)
   const fresh = tasks.filter((t) => !t.redo)
   const where = open ? ' (ở phần chấm bên trên)' : ''
+  if (!tasks.length) return 'Bạn đã đạt hết các câu của lượt này.'
   if (!redo.length) return `Bạn đã đạt. Làm tiếp câu ${listNos(fresh)}.`
-  if (!fresh.length) return `Câu ${listNos(redo)} chưa đạt. Viết lại các câu này trước${where}, rồi mới sang câu mới.`
+  if (!fresh.length)
+    return `Câu ${listNos(redo)} chưa đạt. Viết lại cho đạt${where} thì ${held ? `${held} câu mới sẽ hiện ra` : 'mới sang câu mới'}.`
+  // Bài làm từ bản cũ: câu mới được làm chung với câu viết lại
   return `Câu ${listNos(redo)} chưa đạt: viết lại câu ${listNos(redo)}${where} và làm thêm câu ${listNos(fresh)}.`
 }
 
 /**
  * Một lượt luyện viết: bài chấm (nếu có) và các câu cần làm. Ô viết lại nằm ngay dưới phần chấm
- * của câu đó, câu mới nằm cuối, nút nộp đi theo ô cuối cùng. Bài cũ (đã nộp hoặc đã có đề khác)
+ * của câu đó, câu mới nằm cuối, nút nộp đi theo ô cuối cùng. Còn câu viết lại thì chưa có câu mới
+ * (xem practiceView). Bài cũ (đã nộp hoặc đã có đề khác)
  * không còn ô nhập, chỉ giữ đề của câu mới. Không dùng thẻ <form> vì phần lưu từ gợi ý nằm bên
  * trong đã là một form.
  */
 export function PracticeForm({
   review,
   tasks,
+  held = 0,
   messageId,
   saving,
   open,
@@ -227,6 +233,7 @@ export function PracticeForm({
 }: {
   review?: PracticeReview
   tasks: PracticeTask[]
+  held?: number
   messageId: string
   saving: SaveProps
   open: boolean
@@ -331,7 +338,7 @@ export function PracticeForm({
       {review && (
         <PracticeReviewCard
           review={review}
-          next={nextLine(tasks, open)}
+          next={nextLine(tasks, open, held)}
           redoBox={(no) => open && tasks.filter((t) => t.no === no).map(box)}
         />
       )}

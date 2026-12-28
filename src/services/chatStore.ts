@@ -15,6 +15,8 @@ import {
   type ChatThread,
   type PracticeRequest,
 } from './cloud/chatCloud'
+import { loadDrafts, saveDrafts, studyKey, type Drafts } from './chatDrafts'
+import { answerKey, practiceView, tasksOf } from './chatPractice'
 
 export interface FailedReply {
   code: string
@@ -31,7 +33,7 @@ interface ChatState {
   messagesError: unknown
   pending: { threadId: string; messageId: string; text: string } | null
   failed: Record<string, FailedReply> // theo id tin của người dùng
-  drafts: Record<string, string>
+  drafts: Drafts // chữ đang gõ dở, cũng được giữ trên máy (chatDrafts)
   savedWords: Record<string, true> // từ đã lưu vào bộ từ, theo khóa trong VocabCards
 }
 
@@ -45,7 +47,7 @@ const empty = (userId: string | null): ChatState => ({
   messagesError: null,
   pending: null,
   failed: {},
-  drafts: {},
+  drafts: userId ? loadDrafts(userId) : {},
   savedWords: {},
 })
 
@@ -75,6 +77,19 @@ const without = <T>(map: Record<string, T>, key: string): Record<string, T> => {
   const next = { ...map }
   delete next[key]
   return next
+}
+
+function setDrafts(patch: Drafts) {
+  if (state.userId) saveDrafts(state.userId, patch)
+  set({ drafts: { ...state.drafts, ...patch } })
+}
+
+/** Các câu đang viết dở của mọi bài trong một cuộc trò chuyện, đổi thành trống. Câu mới có thể hiện ở tin khác tin đã ra nó */
+function noAnswers(threadId: string): Drafts {
+  const messages = state.messages[threadId] ?? []
+  const { shown } = practiceView(messages)
+  return Object.fromEntries(
+    messages.flatMap((m) => [...tasksOf(m), ...(shown.get(m.id) ?? [])].map((t) => [answerKey(m.id, t.no), ''])))
 }
 
 const titleOf = (text: string) => [...text.replace(/\s+/g, ' ')].slice(0, 60).join('')
@@ -136,12 +151,12 @@ export const chat = {
   },
 
   setDraft(text: string) {
-    set({ drafts: { ...state.drafts, [draftKey(state.activeId)]: text } })
+    setDrafts({ [draftKey(state.activeId)]: text })
   },
 
   /** Câu đang viết dở trong phiếu luyện viết */
   setAnswer(key: string, text: string) {
-    set({ drafts: { ...state.drafts, [key]: text } })
+    setDrafts({ [key]: text })
   },
 
   send(text: string, practice?: PracticeRequest) {
@@ -153,6 +168,8 @@ export const chat = {
       id: crypto.randomUUID(), role: 'user', content, data: practice ? { practice } : {}, created_at: now,
     }
     const known = state.threads?.find((t) => t.id === threadId)
+    // Luyện viết có ô nhập riêng, không động tới tin đang gõ dở
+    if (!practice) setDrafts({ [draftKey(state.activeId)]: '' })
     set({
       activeId: threadId,
       threads: [
@@ -160,8 +177,6 @@ export const chat = {
         ...(state.threads ?? []).filter((t) => t.id !== threadId),
       ],
       messages: { ...state.messages, [threadId]: [...(state.messages[threadId] ?? []), message] },
-      // Luyện viết có ô nhập riêng, không động tới tin đang gõ dở
-      drafts: practice ? state.drafts : without(state.drafts, draftKey(state.activeId)),
     })
     void run(threadId, message)
   },
@@ -189,6 +204,7 @@ export const chat = {
   async remove(threadId: string) {
     if (state.pending?.threadId === threadId) abort?.abort()
     await deleteThread(threadId)
+    setDrafts({ ...noAnswers(threadId), [draftKey(threadId)]: '', [studyKey(threadId)]: '' })
     set({
       threads: (state.threads ?? []).filter((t) => t.id !== threadId),
       messages: without(state.messages, threadId),
@@ -229,7 +245,11 @@ async function run(threadId: string, message: ChatMessage) {
     )
     // Hàm chat bản cũ không biết phần luyện viết nên trả lời như tin thường
     if (practice && !reply.data.practice) throw new ChatError('outdated')
-    if (state.userId === owner) append(reply)
+    if (state.userId === owner) {
+      // Có lời chấm rồi mới bỏ các câu đã viết: nộp hỏng mà tắt app thì mở lại vẫn còn bài
+      if (practice) setDrafts(noAnswers(threadId))
+      append(reply)
+    }
   } catch (e) {
     if (state.userId !== owner) return // đã đổi tài khoản, trạng thái mới không liên quan
     let code = e instanceof ChatError ? e.code : 'server'

@@ -53,11 +53,13 @@ function Lesson({ session }: { session: StudySession }) {
   const fresh = tasks.filter((t) => !t.redo)
   const lost = active.some((t) => t.askSentence && session.sentences[t.card.id] === 'failed')
 
-  /** Đưa con trỏ tới ô trống kế tiếp, hết thì vòng lại từ đầu. false = đã viết đủ */
-  const toEmptyBox = (from?: HTMLElement) => {
-    const boxes = [...(formRef.current?.querySelectorAll<HTMLInputElement>('.vlist-fields :is(input, textarea)') ?? [])]
-    const at = boxes.indexOf(from as HTMLInputElement) + 1
-    const empty = [...boxes.slice(at), ...boxes.slice(0, at)].find((b) => !b.value.trim())
+  /**
+   * Đưa con trỏ tới ô trống đầu tiên nằm sau ô `from` (không có `from` thì tính từ đầu). Ô câu để trống
+   * được nên `wordsOnly` chỉ tìm ô gõ từ. false = không còn ô nào như vậy
+   */
+  const toEmptyBox = (from?: HTMLElement, wordsOnly = false) => {
+    const boxes = [...(formRef.current?.querySelectorAll<HTMLInputElement>(`.vlist-fields ${wordsOnly ? 'input' : ':is(input, textarea)'}`) ?? [])]
+    const empty = boxes.slice(boxes.indexOf(from as HTMLInputElement) + 1).find((b) => !b.value.trim())
     empty?.focus()
     return Boolean(empty)
   }
@@ -67,10 +69,11 @@ function Lesson({ session }: { session: StudySession }) {
   }, [grades.length])
 
   const onEnter = (e: KeyboardEvent<HTMLElement>) => {
-    // Enter: sang ô còn trống, đủ hết thì nộp. Bộ gõ đang ghép chữ thì để yên.
+    // Enter: xuống ô trống bên dưới. Hết ô thì về từ chưa gõ, đủ từ rồi thì nộp (ô câu để trống được).
+    // Bộ gõ đang ghép chữ thì để yên.
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
     e.preventDefault()
-    if (!toEmptyBox(e.currentTarget)) void study.submit()
+    if (!toEmptyBox(e.currentTarget) && !toEmptyBox(undefined, true)) void study.submit()
   }
 
   const foot = (
@@ -102,7 +105,7 @@ function Lesson({ session }: { session: StudySession }) {
         )}
         <span role="status">
           {missing.length > 0 && (
-            <button type="button" onClick={() => toEmptyBox()} title="Tới ô chưa làm">
+            <button type="button" onClick={() => toEmptyBox(undefined, true)} title="Tới từ chưa gõ">
               Còn từ {listNos(missing)} chưa làm xong
             </button>
           )}
@@ -394,7 +397,9 @@ function TaskCard({
           )}
           {askSentence && !failed && (
             <div>
-              <label htmlFor={`${id}-sentence`}>Câu tiếng Anh</label>
+              <label htmlFor={`${id}-sentence`}>
+                Câu tiếng Anh <span>(không bắt buộc)</span>
+              </label>
               <textarea
                 {...ENGLISH}
                 ref={sentenceRef}

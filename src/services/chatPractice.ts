@@ -82,8 +82,11 @@ export function nextSeeds(lib: Library, setup: PracticeSetup, messages: ChatMess
   const chosen = lib.topics.filter((t) => setup.topics.includes(t.name))
   const topics = chosen.length ? chosen : lib.topics
   if (!pool.length || !topics.length) return []
-  // Tính cả câu vừa chọn, để các câu trong một lượt cũng khác pattern và chủ đề nhau
-  const used: { pattern: string; topic: string }[] = messages.flatMap(tasksOf).filter((t) => !t.redo)
+  // Tính cả câu vừa chọn, để các câu trong một lượt cũng khác pattern và chủ đề nhau.
+  // Câu được soạn lại cùng số (hàm chat bản cũ, xem nextFor) chỉ tính một lần
+  const used: { pattern: string; topic: string }[] = [
+    ...new Map(messages.flatMap(tasksOf).filter((t) => !t.redo).map((t) => [t.no, t])).values(),
+  ]
   const first = nextNo(messages)
   return Array.from({ length: setup.count }, (_, i) => {
     const item = lowest(pool, (p) => used.filter((u) => u.pattern === p.pattern).length)
@@ -106,8 +109,9 @@ function countOf(messages: ChatMessage[]): number | null {
   const asked = messages.flatMap((m) => (m.role === 'user' && m.data.practice ? [m.data.practice] : []))
   const start = asked.filter((p) => p.kind === 'new').at(-1)
   if (start) return 'seeds' in start ? start.seeds.length : 1
-  const last = asked.at(-1) // cuộc trò chuyện quá dài, tin đầu chưa tải: theo lần nộp gần nhất
-  return last?.kind === 'submit' ? [last.next].flat().length : null
+  // Cuộc trò chuyện quá dài, tin đầu chưa tải: theo lần nộp gần nhất có xin câu mới
+  const counts = asked.flatMap((p) => (p.kind === 'submit' ? [[p.next].flat().length] : [])).filter(Boolean)
+  return counts.at(-1) ?? null
 }
 
 /**
@@ -126,6 +130,20 @@ export function seedsAfter(lib: Library, tasks: PracticeTask[], messages: ChatMe
   return Array.from({ length: setup.count }, (_, i) => ({ no: first + i, pattern, meaning, example, topic, level }))
 }
 
+const seedOnly = ({ no, pattern, meaning, example, topic, level }: PracticeSeed): PracticeSeed =>
+  ({ no, pattern, meaning, example, topic, level })
+
+/**
+ * Câu mới xin kèm khi nộp các câu `tasks` của tin `messageId`. Lượt chỉ viết lại câu chưa đạt thì không xin:
+ * các câu mới ra từ lượt trước còn đang chờ. Hàm chat bản cũ bắt phải xin, nên xin lại đúng các câu đang chờ đó.
+ */
+export function nextFor(lib: Library, messageId: string, tasks: PracticeTask[], messages: ChatMessage[]): PracticeSeed[] {
+  const { held } = practiceView(messages)
+  if (!held.length || !tasks.some((t) => t.redo)) return seedsAfter(lib, tasks, messages)
+  const review = messages.find((m) => m.id === messageId)?.data.practice
+  return review?.kind === 'review' && review.nextOptional ? [] : held.map(seedOnly)
+}
+
 const oneOrAll = (seeds: PracticeSeed[]) => (seeds.length === 1 ? seeds[0] : seeds)
 export const newRequest = (seeds: PracticeSeed[]): PracticeRequest =>
   seeds.length === 1 ? { kind: 'new', ...seeds[0] } : { kind: 'new', seeds }
@@ -141,10 +159,47 @@ export function newSentenceText(seeds: PracticeSeed[]): string {
 }
 export const submitText = (answers: PracticeAnswer[]) => answers.map((a) => `Câu ${a.no}: ${a.answer}`).join('\n')
 
+export interface PracticeView {
+  shown: Map<string, PracticeTask[]> // đề hiện ở từng tin của trợ lý, theo id tin
+  held: PracticeTask[] // câu mới đã soạn, đang chờ các câu viết lại đạt hết
+}
+
+/**
+ * Còn câu chưa đạt thì chỉ hiện các câu đó để viết lại. Câu mới ra cùng lượt được giữ lại, tới khi các câu
+ * viết lại đạt hết mới hiện, ngay dưới bài chấm của lượt đạt. Bài làm từ bản cũ (câu mới nộp chung với câu
+ * viết lại) thì vẫn hiện như đã làm.
+ */
+export function practiceView(messages: ChatMessage[]): PracticeView {
+  const shown = new Map<string, PracticeTask[]>()
+  let held: PracticeTask[] = []
+  messages.forEach((m, i) => {
+    const p = m.data.practice
+    if (m.role === 'user') {
+      if (p?.kind === 'new') held = [] // xin bộ câu khác: thôi các câu đang chờ
+      return
+    }
+    const tasks = tasksOf(m)
+    if (p?.kind !== 'review' && !tasks.length) return // tin thường
+    const redo = tasks.filter((t) => t.redo)
+    const fresh = tasks.filter((t) => !t.redo)
+    if (!redo.length) {
+      shown.set(m.id, fresh.length ? fresh : held)
+      held = []
+      return
+    }
+    const next = messages.slice(i + 1).find((x) => x.role === 'user' && x.data.practice)?.data.practice
+    const answered = next?.kind === 'submit' ? next.answers.map((a) => a.no) : []
+    const together = fresh.filter((t) => answered.includes(t.no))
+    shown.set(m.id, [...redo, ...together])
+    if (fresh.length) held = together.length ? [] : fresh
+  })
+  return { shown, held }
+}
+
 /** Id của tin có bài đang chờ nộp: bài mới nhất, và chưa nộp lần nào */
-export function openTaskId(messages: ChatMessage[]): string | null {
+export function openTaskId(messages: ChatMessage[], view = practiceView(messages)): string | null {
   for (const m of [...messages].reverse()) {
-    if (tasksOf(m).length) return m.id
+    if (view.shown.get(m.id)?.length) return m.id
     if (m.role === 'user' && m.data.practice) return null // đã nộp, hoặc đang xin câu mới
   }
   return null

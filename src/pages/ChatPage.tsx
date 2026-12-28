@@ -10,7 +10,7 @@ import type { SaveWord } from '../components/chat/VocabCards'
 import VocabStudy from '../components/chat/VocabStudy'
 import { useAuth } from '../contexts/AuthContext'
 import {
-  answerKey, loadSetup, newRequest, newSentenceText, nextSeeds, openTaskId, saveSetup, seedsAfter, submitRequest, submitText,
+  answerKey, loadSetup, newRequest, newSentenceText, nextFor, nextSeeds, openTaskId, saveSetup, submitRequest, submitText,
   type PracticeSetup,
 } from '../services/chatPractice'
 import { chat, draftKey, useChat } from '../services/chatStore'
@@ -97,7 +97,7 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
     const answers = tasks.map((t) => ({ ...t, answer: (s.drafts[answerKey(messageId, t.no)] ?? '').replace(/\s+/g, ' ').trim() }))
     if (s.pending || answers.some((a) => !a.answer)) return
     setSetup(null)
-    chat.send(submitText(answers), submitRequest(answers, seedsAfter(lib, tasks, messages)))
+    chat.send(submitText(answers), submitRequest(answers, nextFor(lib, messageId, tasks, messages)))
   }
 
   const learning = lesson !== null && !lesson.done

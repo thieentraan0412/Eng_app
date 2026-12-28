@@ -78,11 +78,11 @@ var PART = 5;
 var obj = (v) => v && typeof v === "object" ? v : {};
 var list = (v) => Array.isArray(v) ? v.map(obj) : [];
 var text = (v, max) => typeof v === "string" ? v.replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim().slice(0, max) : "";
-var MIN_HINTS = 2;
-var MAX_HINTS = 4;
+var MAX_HINTS = 12;
 var words = (s) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+var plain = (s) => words(s.normalize("NFD").replace(/\p{M}/gu, ""));
 function cleanHints(rows, pattern) {
-  const hints = rows.map((h) => ({ vi: text(h.vi, 80), word: text(h.word, 80), pos: text(h.pos, 20) })).filter((h) => h.vi && /[a-z]/i.test(h.word) && !/[đăơưạ-ỹ]/i.test(h.word) && !words(pattern).includes(words(h.word))).slice(0, MAX_HINTS);
+  const hints = rows.map((h) => ({ vi: text(h.vi, 80), word: text(h.word, 80), pos: text(h.pos, 20) })).filter((h) => h.vi && /[a-z]/i.test(h.word) && !/[đăơưạ-ỹ]/i.test(h.word) && !words(pattern).includes(words(h.word))).filter((h, i, all) => all.findIndex((x) => x.vi === h.vi && x.word === h.word) === i).slice(0, MAX_HINTS);
   return hints.length ? { hints } : {};
 }
 var ENGLISH = new Set("were would the for not with which that of and are was been have has had from by this these those they their what when while although because despite should could will into such".split(" "));
@@ -97,11 +97,12 @@ function hasEnglish(raw, pattern) {
 }
 function readTask(s, full) {
   const [vi, ...rest] = full.split("||");
+  const sentence = cleanSentence(vi).normalize("NFC");
+  const inSentence = plain(sentence);
   const rows = rest.join(";").split(/[;\n]/).map((x) => {
     const m = x.match(/^(.+?)\s*[=→]\s*([^(]+?)\s*(?:\(([^)]*)\))?[\s."”]*$/);
     return m ? { vi: m[1], word: m[2], pos: m[3] } : {};
-  });
-  const sentence = cleanSentence(vi).normalize("NFC");
+  }).filter((h) => typeof h.vi === "string" && plain(h.vi).trim().split(" ").every((w) => inSentence.includes(` ${w} `)));
   return { ...s, vi: hasEnglish(sentence, s.pattern) ? "" : sentence, ...cleanHints(rows, s.pattern) };
 }
 function seed(r) {
@@ -126,7 +127,7 @@ function parsePractice(raw) {
     return s && { kind: "new", seeds: s };
   }
   if (r.kind !== "submit") return null;
-  const next = seeds(r.next);
+  const next = Array.isArray(r.next) && !r.next.length ? [] : seeds(r.next);
   const answers = list(r.answers).map((a) => {
     const s = seed(a);
     const vi = text(a.vi, 500);
@@ -173,7 +174,7 @@ Nghĩa: ${s.meaning}
 Câu mẫu của pattern: ${s.example}
 Chủ đề: ${s.topic}${past.repeated.has(s.pattern) ? `
 Góc nhìn: ${ANGLES[s.no % ANGLES.length]}` : ""}`;
-var HINT_RULES = `${MIN_HINTS} đến ${MAX_HINTS} cụm khó dịch nhất, chép từ câu, kèm tiếng Anh nguyên thể; bỏ từ dễ và từ đã có trong pattern. Mẫu: cư dân đô thị = urban resident (n); xả thải = discharge waste (v)`;
+var HINT_RULES = "MỌI cụm từ mang nghĩa của câu (danh từ, động từ, tính từ, trạng từ), lần lượt từ đầu đến cuối câu, không sót cụm nào; mỗi cụm chép từ câu, kèm tiếng Anh nguyên thể. Chỉ bỏ hư từ (và, của, là, những, rất…) và phần đã có trong pattern. Mẫu: cư dân đô thị = urban resident (n); xả thải = discharge waste (v); nghiêm trọng = serious (adj)";
 var sentenceRules = (list2, past, label) => {
   const others = past.used.filter((u) => !list2.some((s) => s.pattern === u.pattern)).slice(-12);
   return `${list2.length === 1 ? seedInfo(list2[0], past) : list2.map((s, i) => `[${label}${i + 1}]
@@ -223,6 +224,7 @@ function buildReply(p, parts) {
   return {
     kind: "review",
     results,
+    nextOptional: true,
     structures: structures.filter((s, i) => structures.findIndex((x) => x.name.toLowerCase() === s.name.toLowerCase()) === i),
     tasks: [...redo.slice(0, MAX_ANSWERS - fresh.length), ...fresh]
   };
@@ -299,7 +301,7 @@ function parseReview(full, p) {
   const rows = p.answers.map((_, i) => obj(raw[`cau${i + 1}`]));
   const fresh = p.next.map((s, i) => {
     const key = nextKey(p.next, i);
-    return readTask(s, `${text(raw[key], 500)} || ${text(raw[`${key}_goi_y`], 500)}`);
+    return readTask(s, `${text(raw[key], 500)} || ${text(raw[`${key}_goi_y`], 1e3)}`);
   });
   if (fresh.some((t) => !t.vi)) return null;
   const notes = (v) => list(v).map((n) => ({ text: text(n.text, 200), why: text(n.why, 300) })).filter((n) => n.text).slice(0, 3);
@@ -345,7 +347,7 @@ function reviewText(r) {
   if (r.structures.length) {
     parts.push(["**Cấu trúc cần học**", ...r.structures.map((s) => `- ${s.name}: ${s.meaning}. ${s.examples.join(" ")}`)].join("\n"));
   }
-  parts.push(["**Bài tiếp theo**", ...r.tasks.map((t) => `- Câu ${t.no}${t.redo ? " (viết lại)" : ""}: ${t.vi} [${t.pattern}]`)].join("\n"));
+  if (r.tasks.length) parts.push(["**Bài tiếp theo**", ...r.tasks.map((t) => `- Câu ${t.no}${t.redo ? " (viết lại)" : ""}: ${t.vi} [${t.pattern}]`)].join("\n"));
   return parts.join("\n\n");
 }
 function usedSentences(replies) {

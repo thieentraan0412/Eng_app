@@ -1150,6 +1150,8 @@ li:focus-within > .chat-thread-tools {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .chat-vocab li {
+    display: grid;
+    align-items: center; /* ô bên cạnh cao hơn thì chữ và nút Lưu vẫn nằm giữa, thẳng hàng với nhau */
     border-top: 1px solid var(--border);
   }
   .chat-vocab li:nth-child(even) {

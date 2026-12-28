@@ -293,18 +293,18 @@ App chọn pattern (105 mục trong `src/data/task2Patterns.ts`) và chủ đề
 
 1. **Chấm điểm** từng câu trên thang 10 (từ 8 là đạt): lỗi, điểm tốt, câu hoàn chỉnh, câu nâng cấp.
 2. **Cấu trúc cần học** rút ra từ bài.
-3. **Bài tập tiếp theo:** câu chưa đạt để viết lại, kèm đủ số câu mới đã chọn; viết đủ mới nộp được.
+3. **Bài tập tiếp theo:** câu chưa đạt thì viết lại trước; viết lại đạt hết thì mới hiện các câu mới.
 
 **Chủ đề, nhóm pattern, mức độ** đều chọn được một hoặc nhiều, không tick gì là lấy tất cả. Chọn nhiều chủ đề thì các câu lần lượt xen kẽ giữa những chủ đề đó; pattern thì ưu tiên cái ít luyện nhất trong các nhóm và mức độ đã chọn.
 
-**Số câu mỗi lượt** chọn 1-5, 10, 15 hoặc 20 (mặc định 1). Các câu trong một lượt khác pattern và chủ đề nhau. Lượt sau luôn ra đúng số câu mới đã chọn lúc bắt đầu cuộc trò chuyện, câu chưa đạt làm lại thì cộng thêm. Một lần nộp nhiều nhất 40 câu; vượt quá thì bớt câu làm lại.
+**Số câu mỗi lượt** chọn 1-5, 10, 15 hoặc 20 (mặc định 1). Các câu trong một lượt khác pattern và chủ đề nhau. Mỗi lượt câu mới ra đúng số câu đã chọn lúc bắt đầu cuộc trò chuyện. Còn câu chưa đạt thì app chỉ hiện các câu đó để viết lại; câu mới (AI đã soạn cùng lượt chấm) được giữ lại, viết lại đạt hết mới hiện (28/12/2026). Lượt chỉ viết lại thì app gửi `next` rỗng: AI chỉ chấm, không soạn thêm câu. Hàm chat bản cũ không nhận `next` rỗng, nên app xin lại đúng các câu đang chờ; app biết bản nào qua `nextOptional` trong bài chấm. Một lần nộp nhiều nhất 40 câu.
 
 - Chấm 1-2 câu: Groq trước. Từ 3 câu: Gemini trước, vì Groq (8.000 token/phút) có lúc bị cắt giữa chừng.
 - Trên 5 câu: chia mỗi lượt gọi AI chấm 5 câu, chạy song song rồi gộp lại, nên bài 20 câu tốn 4 lượt gọi. Phần nào lỗi thì chỉ gọi lại phần đó; một phần lỗi hẳn thì cả bài báo bận, không lưu bài chấm thiếu.
 - Gemini chấm bài theo khuôn JSON cố định (`reviewSchema`). Trước đó, chấm 5 câu thì cứ khoảng 4 lượt hỏng 1 và phải gọi lại; có khuôn thì 22/22 lượt chấm xong đều đúng (26/12/2026). Groq không cho ép khuôn khi chữ chạy dần.
 - Pattern ra lại lần nữa thì prompt đưa một "góc nhìn" khác chứ không đưa câu cũ: Gemini chép lại nguyên câu cũ dù đã cấm.
 
-**Gợi ý từ khó:** mỗi câu có nút "Gợi ý", bấm mới hiện 2-4 từ khó nhất kèm tiếng Anh, từ nào cần thì lưu vào bộ từ. AI soạn gợi ý cùng lúc với câu nên không tốn thêm lượt gọi. AI quên gợi ý thì câu vẫn dùng được, chỉ không có nút; câu ra từ bản cũ cũng vậy. Khi chấm bài, gợi ý nằm ở khóa JSON riêng (`next_goi_y`): để chung dòng với câu mới thì Gemini hay viết luôn câu đó bằng tiếng Anh.
+**Gợi ý từ:** mỗi câu có nút "Gợi ý", bấm mới hiện các cụm từ của câu kèm tiếng Anh, từ nào cần thì lưu vào bộ từ. AI ghi mọi cụm mang nghĩa của câu, chỉ bỏ hư từ và phần đã có trong pattern (28/12/2026; trước đó chỉ 2-4 cụm khó nhất). Máy chủ bỏ cụm không có trong câu, cụm ghi lặp, và cắt ở 12 cụm. AI soạn gợi ý cùng lúc với câu nên không tốn thêm lượt gọi. AI quên gợi ý thì câu vẫn dùng được, chỉ không có nút; câu ra từ bản cũ cũng vậy. Khi chấm bài, gợi ý nằm ở khóa JSON riêng (`next_goi_y`): để chung dòng với câu mới thì Gemini hay viết luôn câu đó bằng tiếng Anh.
 
 Bài lưu trong `chat_messages.data.practice`, không cần sửa database.
 
@@ -314,7 +314,9 @@ Bài lưu trong `chat_messages.data.practice`, không cần sửa database.
 - [ ] Chạy bộ thử với Groq khi có lượt mới (ngày 24/12/2026 đã hết 100 lượt/ngày)
 - [x] Chọn nhiều câu một lượt (26/12/2026)
 - [x] Gợi ý từ khó cho từng câu, lưu được vào bộ từ (26/12/2026)
-- [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard (bản có phiếu nộp bài, chọn nhiều câu, gợi ý từ khó và luôn ra đủ số câu mới)
+- [x] Viết lại đạt hết mới hiện câu mới (28/12/2026)
+- [x] Gợi ý ghi mọi cụm từ của câu, không chỉ 2-4 cụm khó nhất (28/12/2026). Chưa thử với AI thật: máy này không có khóa Groq/Gemini
+- [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard (bản có phiếu nộp bài, chọn nhiều câu, gợi ý từ khó, luôn ra đủ số câu mới, lượt viết lại không soạn thêm câu mới, và gợi ý đủ mọi cụm từ của câu)
 - [ ] **(Bạn)** Luyện thử vài câu bằng tài khoản thật
 
 **Học từ vựng lưu vào hộp chat:** mỗi buổi học là một cuộc trò chuyện, có ở cột bên ngay khi bắt đầu; bấm vào thì học tiếp, xem lại bài đã chấm hoặc kết quả. App gửi `{threadId, title, study}`, Edge Function ghi đè một dòng `chat_messages` (id trùng id cuộc trò chuyện, `data.study`), không gọi AI. Không cần sửa database.

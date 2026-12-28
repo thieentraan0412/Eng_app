@@ -1,7 +1,8 @@
 // Luyện viết câu theo pattern. Một vòng: người học nộp 1-20 câu tiếng Anh → AI chấm từng câu,
 // nâng cấp, dạy cấu trúc, và đặt luôn các câu tiếng Việt kế tiếp (chung một lượt gọi AI).
 // Trên 5 câu thì chia thành nhiều lượt gọi chạy song song (splitPractice) rồi gộp lại (buildReply).
-// Câu chưa đạt được ra lại cùng câu mới. App chọn pattern + chủ đề; máy chủ quyết định đạt hay chưa.
+// Câu chưa đạt được ra lại cùng câu mới; app chỉ hiện câu mới khi các câu viết lại đã đạt hết, và lượt chỉ
+// viết lại thì không xin câu mới (next rỗng). App chọn pattern + chủ đề; máy chủ quyết định đạt hay chưa.
 // Script thử: scripts/chatbot-eval/practice.mjs
 
 export const PASS = 8 // điểm từ đây trở lên là đạt
@@ -17,7 +18,7 @@ export interface Seed {
   topic: string
   level: string
 }
-/** Từ khó trong câu tiếng Việt và cách nói tiếng Anh. App chỉ hiện khi người học bấm Gợi ý. */
+/** Một cụm từ của câu tiếng Việt và cách nói tiếng Anh. App chỉ hiện khi người học bấm Gợi ý. */
 export interface Hint {
   vi: string
   word: string
@@ -54,11 +55,11 @@ export interface Structure {
 /** Gửi kèm tin nhắn của người học. App cũ, và app mới khi chỉ xin một câu, gửi thẳng một Seed thay cho mảng. */
 export type PracticeRequest =
   | { kind: 'new'; seeds: Seed[] }
-  | { kind: 'submit'; answers: Answer[]; next: Seed[] }
-/** Lưu cùng câu trả lời */
+  | { kind: 'submit'; answers: Answer[]; next: Seed[] } // next rỗng: lượt chỉ viết lại câu chưa đạt
+/** Lưu cùng câu trả lời. nextOptional báo cho app biết bản này nhận lượt nộp không kèm câu mới */
 export type PracticeReply =
   | { kind: 'task'; tasks: Task[] }
-  | { kind: 'review'; results: Result[]; structures: Structure[]; tasks: Task[] }
+  | { kind: 'review'; results: Result[]; structures: Structure[]; tasks: Task[]; nextOptional: true }
 export type Practice = PracticeRequest | PracticeReply
 
 type Raw = Record<string, unknown>
@@ -67,15 +68,16 @@ const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.map(obj) : [])
 const text = (v: unknown, max: number) =>
   typeof v === 'string' ? v.replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim().slice(0, max) : ''
 
-const MIN_HINTS = 2
-const MAX_HINTS = 4
+const MAX_HINTS = 12 // AI ghi mọi cụm của câu (dài nhất 22 từ); mức này chỉ để chặn AI viết tràn
 const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
+const plain = (s: string) => words(s.normalize('NFD').replace(/\p{M}/gu, '')) // bỏ dấu: "hoá" và "hóa" là một
 
-/** Bỏ gợi ý hỏng: thiếu một vế, vế tiếng Anh lại là tiếng Việt, hoặc từ đã nằm sẵn trong pattern */
+/** Bỏ gợi ý hỏng: thiếu một vế, vế tiếng Anh lại là tiếng Việt, từ đã nằm sẵn trong pattern, hoặc ghi lặp */
 function cleanHints(rows: Raw[], pattern: string): { hints?: Hint[] } {
   const hints = rows
     .map((h) => ({ vi: text(h.vi, 80), word: text(h.word, 80), pos: text(h.pos, 20) }))
     .filter((h) => h.vi && /[a-z]/i.test(h.word) && !/[đăơưạ-ỹ]/i.test(h.word) && !words(pattern).includes(words(h.word)))
+    .filter((h, i, all) => all.findIndex((x) => x.vi === h.vi && x.word === h.word) === i)
     .slice(0, MAX_HINTS)
   return hints.length ? { hints } : {}
 }
@@ -103,11 +105,14 @@ function hasEnglish(raw: string, pattern: string): boolean {
 /** Một câu AI vừa ra, kèm gợi ý. Câu lẫn tiếng Anh thì vi rỗng, coi như chưa ra câu: "Câu tiếng Việt. || di sản văn hoá = cultural heritage (n); khám phá = explore (v)" */
 function readTask(s: Seed, full: string): Task {
   const [vi, ...rest] = full.split('||')
+  const sentence = cleanSentence(vi).normalize('NFC')
+  const inSentence = plain(sentence)
   const rows = rest.join(';').split(/[;\n]/).map((x): Raw => {
     const m = x.match(/^(.+?)\s*[=→]\s*([^(]+?)\s*(?:\(([^)]*)\))?[\s."”]*$/)
     return m ? { vi: m[1], word: m[2], pos: m[3] } : {}
   })
-  const sentence = cleanSentence(vi).normalize('NFC')
+    // AI có lúc thêm từ cùng chủ đề nhưng không nằm trong câu: chỉ giữ cụm mà chữ nào cũng có trong câu
+    .filter((h) => typeof h.vi === 'string' && plain(h.vi).trim().split(' ').every((w) => inSentence.includes(` ${w} `)))
   return { ...s, vi: hasEnglish(sentence, s.pattern) ? '' : sentence, ...cleanHints(rows, s.pattern) }
 }
 
@@ -134,7 +139,8 @@ export function parsePractice(raw: unknown): PracticeRequest | null {
     return s && { kind: 'new', seeds: s }
   }
   if (r.kind !== 'submit') return null
-  const next = seeds(r.next)
+  // Lượt chỉ viết lại câu chưa đạt thì không xin câu mới: các câu mới ra từ lượt trước còn đang chờ trong app
+  const next = Array.isArray(r.next) && !r.next.length ? [] : seeds(r.next)
   const answers = list(r.answers).map((a): Answer | null => {
     const s = seed(a)
     const vi = text(a.vi, 500)
@@ -178,7 +184,7 @@ Câu mẫu của pattern: ${s.example}
 Chủ đề: ${s.topic}${past.repeated.has(s.pattern) ? `\nGóc nhìn: ${ANGLES[s.no % ANGLES.length]}` : ''}`
 
 // Khi chấm bài, gợi ý nằm ở khóa riêng: để chung dòng với câu mới thì Gemini hay viết luôn câu đó bằng tiếng Anh
-const HINT_RULES = `${MIN_HINTS} đến ${MAX_HINTS} cụm khó dịch nhất, chép từ câu, kèm tiếng Anh nguyên thể; bỏ từ dễ và từ đã có trong pattern. Mẫu: cư dân đô thị = urban resident (n); xả thải = discharge waste (v)`
+const HINT_RULES = 'MỌI cụm từ mang nghĩa của câu (danh từ, động từ, tính từ, trạng từ), lần lượt từ đầu đến cuối câu, không sót cụm nào; mỗi cụm chép từ câu, kèm tiếng Anh nguyên thể. Chỉ bỏ hư từ (và, của, là, những, rất…) và phần đã có trong pattern. Mẫu: cư dân đô thị = urban resident (n); xả thải = discharge waste (v); nghiêm trọng = serious (adj)'
 
 /** label: tên của từng câu trong câu trả lời, chỉ cần khi ra nhiều câu */
 const sentenceRules = (list: Seed[], past: Past, label: string) => {
@@ -234,14 +240,15 @@ export function buildReply(p: PracticeRequest, parts: Part[]): PracticeReply {
   const results = parts.flatMap((x) => x.results)
   // Nhiều phần thì mỗi phần góp 2 cấu trúc, bỏ cái trùng tên
   const structures = parts.flatMap((x) => (parts.length > 1 ? x.structures.slice(0, 2) : x.structures))
-  // Luôn ra đủ số câu mới đã chọn; câu chưa đạt làm thêm bên cạnh, miễn cả lượt sau còn nộp được trong một lần
+  // Ra đủ số câu mới đã xin (app giữ lại tới khi các câu viết lại đạt hết); câu chưa đạt ra lại bên cạnh,
+  // miễn cả lượt sau còn nộp được trong một lần
   // Đề do bản cũ ra nhầm bằng tiếng Anh thì không bắt làm lại
   const redo = results.filter((r) => !r.passed && !hasEnglish(r.vi, r.pattern)).map((r): Task => ({
     no: r.no, vi: r.vi, pattern: r.pattern, meaning: r.meaning, example: r.example, topic: r.topic, level: r.level,
     ...(r.hints ? { hints: r.hints } : {}), redo: true,
   }))
   return {
-    kind: 'review', results,
+    kind: 'review', results, nextOptional: true,
     structures: structures.filter((s, i) => structures.findIndex((x) => x.name.toLowerCase() === s.name.toLowerCase()) === i),
     tasks: [...redo.slice(0, MAX_ANSWERS - fresh.length), ...fresh],
   }
@@ -329,7 +336,7 @@ function parseReview(full: string, p: { answers: Answer[]; next: Seed[] }): Part
   const rows = p.answers.map((_, i) => obj(raw[`cau${i + 1}`]))
   const fresh = p.next.map((s, i) => {
     const key = nextKey(p.next, i)
-    return readTask(s, `${text(raw[key], 500)} || ${text(raw[`${key}_goi_y`], 500)}`)
+    return readTask(s, `${text(raw[key], 500)} || ${text(raw[`${key}_goi_y`], 1000)}`)
   })
   if (fresh.some((t) => !t.vi)) return null
   const notes = (v: unknown): Note[] =>
@@ -379,7 +386,7 @@ export function reviewText(r: Extract<PracticeReply, { kind: 'review' }>): strin
   if (r.structures.length) {
     parts.push(['**Cấu trúc cần học**', ...r.structures.map((s) => `- ${s.name}: ${s.meaning}. ${s.examples.join(' ')}`)].join('\n'))
   }
-  parts.push(['**Bài tiếp theo**', ...r.tasks.map((t) => `- Câu ${t.no}${t.redo ? ' (viết lại)' : ''}: ${t.vi} [${t.pattern}]`)].join('\n'))
+  if (r.tasks.length) parts.push(['**Bài tiếp theo**', ...r.tasks.map((t) => `- Câu ${t.no}${t.redo ? ' (viết lại)' : ''}: ${t.vi} [${t.pattern}]`)].join('\n'))
   return parts.join('\n\n')
 }
 

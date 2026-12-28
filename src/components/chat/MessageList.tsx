@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Icon from '../Icon'
 import { PracticeForm } from './PracticeCards'
 import RichText from './RichText'
-import { answerKey, openTaskId, tasksOf } from '../../services/chatPractice'
+import { answerKey, openTaskId, practiceView } from '../../services/chatPractice'
 import VocabCards, { type SaveProps, type SaveWord } from './VocabCards'
 import type { ChatMessage, PracticeTask } from '../../services/cloud/chatCloud'
 import type { FailedReply } from '../../services/chatStore'
@@ -70,7 +70,10 @@ export default function MessageList({
   }
 
   const last = messages.at(-1)
-  const openId = openTaskId(messages)
+  // Còn câu chưa đạt thì tin đó chỉ có các câu viết lại; câu mới chờ tới khi đạt hết (practiceView)
+  const view = useMemo(() => practiceView(messages), [messages])
+  const tasksAt = (m: ChatMessage) => view.shown.get(m.id) ?? []
+  const openId = openTaskId(messages, view)
   const grading = streaming !== null && last?.data.practice?.kind === 'submit'
   const lastUserId = messages.filter((m) => m.role === 'user').at(-1)?.id
   // Mở cuộc trò chuyện khác hoặc vừa gửi tin: luôn về cuối
@@ -82,7 +85,7 @@ export default function MessageList({
   }, [messages, streaming, failed])
   // Bài chấm dài hơn màn hình và ô viết lại nằm ngay trong đó: vừa chấm xong hay mở lại
   // đều đọc từ điểm số, không nhảy xuống cuối. Đề nhiều câu cũng vậy: bắt đầu từ câu đầu
-  const reviewId = last && (last.data.practice?.kind === 'review' || tasksOf(last).length > 1) ? last.id : null
+  const reviewId = last && (last.data.practice?.kind === 'review' || tasksAt(last).length > 1) ? last.id : null
   useLayoutEffect(() => {
     const el = scroller.current
     const card = reviewId ? document.getElementById(`msg-${reviewId}`) : null
@@ -126,17 +129,18 @@ export default function MessageList({
             ) : (
               <div className="chat-msg" key={m.id} id={`msg-${m.id}`}>
                 <span className="chat-sr">Trợ lý: </span>
-                {m.data.practice?.kind === 'review' || tasksOf(m).length > 0 ? (
+                {m.data.practice?.kind === 'review' || tasksAt(m).length > 0 ? (
                   <PracticeForm
                     review={m.data.practice?.kind === 'review' ? m.data.practice : undefined}
-                    tasks={tasksOf(m)}
+                    tasks={tasksAt(m)}
+                    held={m.id === openId ? view.held.length : 0}
                     messageId={m.id}
                     saving={saving}
                     open={m.id === openId}
                     busy={streaming !== null || busyElsewhere}
-                    answers={tasksOf(m).map((t) => answers[answerKey(m.id, t.no)] ?? '')}
-                    onAnswer={(k, text) => onAnswer(answerKey(m.id, tasksOf(m)[k].no), text)}
-                    onSubmit={() => onSubmit(m.id, tasksOf(m))}
+                    answers={tasksAt(m).map((t) => answers[answerKey(m.id, t.no)] ?? '')}
+                    onAnswer={(k, text) => onAnswer(answerKey(m.id, tasksAt(m)[k].no), text)}
+                    onSubmit={() => onSubmit(m.id, tasksAt(m))}
                     onSetup={onSetup}
                   />
                 ) : (

@@ -253,6 +253,9 @@
   font-weight: 600;
   color: var(--text-soft);
 }
+.vlist-fields label span {
+  font-weight: 400;
+}
 .vlist-fields :is(input, textarea) {
   display: block;
   width: 100%;

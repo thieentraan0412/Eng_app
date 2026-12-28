@@ -7,6 +7,7 @@
 // (chat_messages.data.study) để đóng app hay sang máy khác vẫn mở lại được.
 // ============================================================
 import { useSyncExternalStore } from 'react'
+import { loadDrafts, saveDrafts, studyKey } from './chatDrafts'
 import { chat } from './chatStore'
 import { newRequest, newSentenceText, submitRequest, submitText, tasksOf } from './chatPractice'
 import {
@@ -26,7 +27,7 @@ const slim = ({ id, word, meaning, pos, phonetic, example, collocation, pattern,
 
 export const STUDY_KINDS: { id: StudyKind; label: string }[] = [
   { id: 'listen', label: 'Nghe chép từ' }, // nghe rồi gõ lại
-  { id: 'vi', label: 'Viết từ' }, // nhìn nghĩa tiếng Việt, gõ tiếng Anh, rồi viết lại một câu có từ đó
+  { id: 'vi', label: 'Viết từ' }, // nhìn nghĩa tiếng Việt, gõ tiếng Anh, rồi viết lại một câu có từ đó (câu thì không bắt buộc)
 ]
 export const kindReady = (k: StudyKind) => k !== 'listen' || ttsSupported
 
@@ -235,6 +236,32 @@ function update(next: StudySession, wait = SOON) {
   set(next)
   saveIn(wait)
 }
+
+// Đang gõ thì vài giây mới lưu lên máy chủ một lần, nên chữ mới gõ còn được giữ ngay trên máy
+interface Typed {
+  rev: number
+  round: number
+  turns: Record<number, Pick<Turn, 'text' | 'sentence'>> // theo số thứ tự thẻ
+}
+function keepTyped() {
+  if (!session) return
+  const { userId, threadId, rev, round, tasks } = session
+  const turns = Object.fromEntries(tasks.map(({ no, turn: { text, sentence } }) => [no, { text, sentence }]))
+  saveDrafts(userId, { [studyKey(threadId)]: JSON.stringify({ rev, round, turns } satisfies Typed) })
+}
+/** Danh sách đang làm, thêm chữ đã gõ trên máy này mà chưa kịp lưu. null = không có gì mới hơn bản đã lưu */
+function withTyped(userId: string, saved: StudySession): StudyTask[] | null {
+  const raw = loadDrafts(userId)[studyKey(saved.threadId)]
+  if (!raw) return null
+  try {
+    const { rev, round, turns } = JSON.parse(raw) as Typed
+    if (rev < saved.rev || round !== saved.round) return null // máy khác đã học tiếp
+    return saved.tasks.map((t) => ({ ...t, turn: { ...t.turn, ...turns[t.no] } }))
+  } catch {
+    return null
+  }
+}
+
 function flush() {
   window.clearTimeout(timer)
   timer = 0
@@ -250,6 +277,7 @@ function flush() {
     .then(
       () => {
         if (mine() && (!session!.saved || session!.saveError)) set({ ...session!, saved: true, saveError: '' })
+        if (mine() && !dirty) saveDrafts(userId, { [studyKey(s.threadId)]: '' })
         if (!saved) void chat.refreshThreads()
       },
       (e) => {
@@ -283,11 +311,14 @@ export function sentenceOf(s: StudySession, { card }: StudyItem): PracticeTask |
   return made === 'failed' ? undefined : made
 }
 export const activeTasks = (s: StudySession) => s.tasks.filter((t) => !t.turn.skipped)
-/** Các thẻ còn ô trống. Câu tiếng Việt soạn lỗi thì chỉ cần gõ từ */
+/**
+ * Các thẻ chưa nộp được. Chỉ phần gõ từ là bắt buộc, câu tiếng Anh để trống được.
+ * Đã viết câu mà câu tiếng Việt còn đang soạn thì chờ, để câu đó được chấm.
+ */
 export const unfinished = (s: StudySession) =>
   activeTasks(s).filter((t) =>
     (t.askWord && !t.turn.text.trim()) ||
-    (t.askSentence && s.sentences[t.card.id] !== 'failed' && (!sentenceOf(s, t) || !t.turn.sentence.trim())))
+    (t.askSentence && Boolean(t.turn.sentence.trim()) && !s.sentences[t.card.id]))
 /** Số từ còn phải làm, tính cả từ phải làm lại */
 export const wordsLeft = (s: StudySession) => s.queue.length + activeTasks(s).length
 
@@ -342,7 +373,8 @@ function record(s: StudySession, tasks: StudyTask[], grades: StudyGrade[]): Stud
 
 /** Chấm xong: thẻ chưa đạt thì làm lại đúng phần chưa đạt, còn chỗ mới thêm từ mới, như bên Luyện viết câu */
 function advance(s: StudySession, review?: PracticeReview) {
-  const tasks = activeTasks(s)
+  // Thẻ chỉ còn phần viết lại câu mà để trống: không có gì để chấm, coi như thôi không viết lại
+  const tasks = activeTasks(s).filter((t) => t.askWord || t.turn.sentence.trim())
   const grades = tasks.map(({ no, card, kind, writing, redo, askWord, askSentence, turn }): StudyGrade => {
     const sentence = askSentence ? review?.results.find((r) => r.no === no) : undefined
     return {
@@ -384,7 +416,10 @@ export const study = {
   open(userId: string, saved: StudySession) {
     if (session?.userId === userId && session.threadId === saved.threadId && (dirty || session.grading || session.rev >= saved.rev)) return
     study.close()
-    set({ ...saved, userId, saved: true, saveError: '', grading: false, error: '', composeError: '' })
+    const tasks = withTyped(userId, saved)
+    const next = { ...saved, userId, saved: true, saveError: '', grading: false, error: '', composeError: '' }
+    if (tasks) update({ ...next, tasks })
+    else set(next)
     void compose()
   },
 
@@ -421,8 +456,14 @@ export const study = {
     set(null)
   },
 
-  type: (no: number, text: string) => patchTurn(no, () => ({ text }), TYPING),
-  write: (no: number, sentence: string) => patchTurn(no, () => ({ sentence }), TYPING),
+  type(no: number, text: string) {
+    patchTurn(no, () => ({ text }), TYPING)
+    keepTyped()
+  },
+  write(no: number, sentence: string) {
+    patchTurn(no, () => ({ sentence }), TYPING)
+    keepTyped()
+  },
   /** Bỏ qua cả từ, hoặc làm lại từ vừa bỏ qua */
   skip: (no: number, skipped: boolean) => patchTurn(no, () => ({ skipped })),
   /** Xem đáp án của từ */
@@ -450,9 +491,11 @@ export const study = {
   async submit() {
     const s = session
     if (!s || s.grading || unfinished(s).length) return
+    // Câu tiếng Anh không bắt buộc: thẻ nào để trống thì chỉ tính phần gõ từ
     const answers = activeTasks(s).flatMap((t): PracticeAnswer[] => {
       const given = t.askSentence && sentenceOf(s, t)
-      return given ? [{ ...given, answer: t.turn.sentence.replace(/\s+/g, ' ').trim(), ...(t.redo && { redo: true }) }] : []
+      const answer = t.turn.sentence.replace(/\s+/g, ' ').trim()
+      return given && answer ? [{ ...given, answer, ...(t.redo && { redo: true }) }] : []
     })
     if (!answers.length) return advance(s)
 

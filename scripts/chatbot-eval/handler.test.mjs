@@ -271,6 +271,24 @@ test('nộp bài: đạt hết thì chỉ có câu mới; cả hai chưa đạt 
   }
 })
 
+test('nộp lại câu chưa đạt, không xin câu mới (next rỗng): AI chỉ chấm; còn chưa đạt thì ra lại câu đó, đạt hết thì hết bài', async () => {
+  const noNext = (...scores) => { const { next: _, ...rest } = JSON.parse(review(...scores)); return JSON.stringify(rest) }
+  for (const [scores, want] of [[[6, 9], [1]], [[9, 9], []]]) {
+    const s = setup({ groq: [noNext(...scores)] })
+    const answers = [ANS(1, 'One.', { redo: true }), ANS(2, 'Two.', { redo: true })]
+    const { data, content } = (await s.events(await s.raw(submit(s, answers, { practice: { kind: 'submit', answers, next: [] } })))).at(-1).message
+    assert.deepEqual(data.practice.tasks.map((t) => [t.no, !!t.redo]), want.map((no) => [no, true]))
+    assert.equal(data.practice.nextOptional, true) // app xem dấu này để biết gửi next rỗng được
+    assert.equal(content.includes('Bài tiếp theo'), want.length > 0)
+    assert.doesNotMatch(s.calls[0].body.messages[0].content, /CÂU MỚI/) // không nhờ AI soạn câu mới
+    assert.equal(s.calls.length, 1)
+  }
+  // Lượt có xin câu mới thì prompt vẫn có phần đó
+  const s = setup({ groq: [review(9)] })
+  await s.events(await s.raw(submit(s, [ANS(1, 'One.')])))
+  assert.match(s.calls[0].body.messages[0].content, /CÂU MỚI/)
+})
+
 test('nộp bài: AI trả sai khuôn thì chuyển sang AI khác', async () => {
   for (const wrong of ['Xin lỗi', '{"cau1":{', review(), review('5')]) {
     const s = setup({ groq: [wrong], gemini: [review(9)] })
@@ -331,31 +349,50 @@ test('nhiều câu: AI trả thiếu câu hoặc đứt giữa chừng thì chuy
 
 const H1 = { vi: 'cây xanh', word: 'green tree', pos: 'n' }
 const H2 = { vi: 'ô nhiễm', word: 'pollution', pos: 'n' }
+const VI = 'Cây xanh cho phép thành phố giảm ô nhiễm.'
 
-test('gợi ý từ khó: tách khỏi câu, không lọt vào nội dung tin; AI quên thì câu vẫn dùng được', async () => {
-  for (const [reply, hints] of [
-    ['Câu một. || cây xanh = green tree (n); ô nhiễm = pollution (n)', [H1, H2]],
-    ['"Câu một."\n|| cây xanh = green tree (n); ô nhiễm → pollution (n).', [H1, H2]], // lỡ xuống dòng, thêm dấu
-    ['Câu một. || ô nhiễm = pollution', [{ ...H2, pos: '' }]],
-    // Bỏ: từ đã có trong pattern, vế tiếng Anh là tiếng Việt, thiếu vế, quá 4 gợi ý
-    ['Câu một. || cho phép = allow (v); xanh = cây cối (n); = x; ô nhiễm = pollution (n)', [H2]],
-    [`Câu một. || ${Array(6).fill('ô nhiễm = pollution (n)').join('; ')}`, [H2, H2, H2, H2]],
-    ['Câu một. ||', undefined], ['Câu một.', undefined]]) {
+test('gợi ý từ: tách khỏi câu, không lọt vào nội dung tin; AI quên thì câu vẫn dùng được', async () => {
+  const LONG = 'Một hai ba bốn năm sáu bảy tám chín mười mốt chục trăm nghìn.'
+  const each = LONG.toLowerCase().replace('.', '').split(' ').map((vi, i) => ({ vi, word: `${'abcdefghijklmn'[i]}x`, pos: 'n' }))
+  const HOA = 'Văn hoá địa phương rất đa dạng.'
+  for (const [reply, hints, vi = VI] of [
+    [`${VI} || cây xanh = green tree (n); ô nhiễm = pollution (n)`, [H1, H2]],
+    [`"${VI}"\n|| cây xanh = green tree (n); ô nhiễm → pollution (n).`, [H1, H2]], // lỡ xuống dòng, thêm dấu
+    [`${VI} || ô nhiễm = pollution`, [{ ...H2, pos: '' }]],
+    // Bỏ: từ đã có trong pattern, vế tiếng Anh là tiếng Việt, thiếu vế, cụm không có trong câu, ghi lặp
+    [`${VI} || cho phép = allow (v); xanh = cây cối (n); = x; nhà máy = factory (n); ô nhiễm = pollution (n); ô nhiễm = pollution (n)`, [H2]],
+    // Câu có bao nhiêu cụm thì giữ bấy nhiêu, quá 12 mới cắt
+    [`${LONG} || ${each.map((h) => `${h.vi} = ${h.word} (n)`).join('; ')}`, each.slice(0, 12), LONG],
+    // Cụm cách quãng trong câu, khác cách bỏ dấu ("hoá", "hóa") vẫn là của câu
+    [`${HOA} || văn hóa đa dạng = diverse culture (n)`, [{ vi: 'văn hóa đa dạng', word: 'diverse culture', pos: 'n' }], HOA],
+    [`${VI} ||`, undefined], [VI, undefined]]) {
     const s = setup({ groq: reply.match(/[\s\S]{1,9}/g) })
     const { data, content } = (await s.events(await s.raw({ ...s.msg('Câu mới'), practice: { ...P, kind: 'new' } }))).at(-1).message
-    assert.equal(content, 'Câu một.')
-    assert.deepEqual(data.practice.tasks, [{ ...P, vi: 'Câu một.', ...(hints ? { hints } : {}) }])
+    assert.equal(content, vi)
+    assert.deepEqual(data.practice.tasks, [{ ...P, vi, ...(hints ? { hints } : {}) }])
   }
-  const s = setup({ groq: ['Đây ạ:\n1. Câu một. || cây xanh = green tree (n)\n2. Câu hai.\n   || ô nhiễm = pollution (n)\n3. Câu ba.'] })
+  const s = setup({ groq: ['Đây ạ:\n1. Trồng cây xanh. || cây xanh = green tree (n)\n2. Giảm ô nhiễm.\n   || ô nhiễm = pollution (n)\n3. Câu ba.'] })
   const { data } = (await s.events(await s.raw({ ...s.msg('3 câu mới'), practice: { kind: 'new', seeds: SEEDS(1, 3) } }))).at(-1).message
-  assert.deepEqual(data.practice.tasks.map((t) => [t.vi, t.hints]), [['Câu một.', [H1]], ['Câu hai.', [H2]], ['Câu ba.', undefined]])
+  assert.deepEqual(data.practice.tasks.map((t) => [t.vi, t.hints]), [['Trồng cây xanh.', [H1]], ['Giảm ô nhiễm.', [H2]], ['Câu ba.', undefined]])
 })
 
-test('gợi ý từ khó: nộp bài không gửi gợi ý cho AI chấm; câu viết lại vẫn còn gợi ý', async () => {
-  const s = setup({ groq: [review(5).replace('"next":', '"next_goi_y":"ô nhiễm = pollution (n)","next":')] })
+test('gợi ý từ: đề cho AI đòi mọi cụm từ của câu, không giới hạn 2-4 cụm', async () => {
+  const a = setup({ groq: [VI] }) // ra câu mới
+  await a.events(await a.raw({ ...a.msg('Câu mới'), practice: { ...P, kind: 'new' } }))
+  const b = setup({ groq: [review(9)] }) // chấm bài kèm câu mới
+  await b.events(await b.raw(submit(b, [ANS(1, 'One.')])))
+  for (const s of [a, b]) {
+    assert.equal(s.calls.length, 1)
+    assert.match(s.calls[0].body.messages[0].content, /MỌI cụm từ mang nghĩa của câu/)
+    assert.doesNotMatch(s.calls[0].body.messages[0].content, /2 đến 4|khó dịch nhất|bỏ từ dễ/)
+  }
+})
+
+test('gợi ý từ: nộp bài không gửi gợi ý cho AI chấm; câu viết lại vẫn còn gợi ý', async () => {
+  const s = setup({ groq: [review(5).replace('Câu mới đây.', 'Giảm ô nhiễm ngay.').replace('"next":', '"next_goi_y":"ô nhiễm = pollution (n); rác thải = waste (n)","next":')] })
   const ev = await s.events(await s.raw(submit(s, [ANS(1, 'One.', { hints: [H1, { vi: 'x' }, 'hỏng'] })])))
   assert.deepEqual(ev.at(-1).message.data.practice.tasks.map((t) => [t.vi, t.hints, !!t.redo]),
-    [['Đề 1.', [H1], true], ['Câu mới đây.', [H2], false]])
+    [['Đề 1.', [H1], true], ['Giảm ô nhiễm ngay.', [H2], false]])
   assert.doesNotMatch(JSON.stringify(s.calls.map((c) => c.body)), /green tree/)
   assert.doesNotMatch(ev.at(-1).message.content, /green tree|pollution/)
 })
@@ -511,7 +548,7 @@ test('luyện viết: dữ liệu bài sai thì từ chối', async () => {
   const s = setup({ groq: ['x'] })
   const bad = ['x', { ...P, kind: 'khác' }, { ...P, kind: 'new', pattern: ' ' }, { kind: 'submit', answers: [], next: NEXT },
     { kind: 'submit', answers: [ANS(1, ' ')], next: NEXT }, { kind: 'submit', answers: SEEDS(1, 41).map((x) => ANS(x.no, 'a')), next: NEXT },
-    { kind: 'new', seeds: [] }, { kind: 'new', seeds: SEEDS(1, 21) }, { kind: 'new', seeds: [P, {}] }, { kind: 'submit', answers: [ANS(1, 'a')], next: [] },
+    { kind: 'new', seeds: [] }, { kind: 'new', seeds: SEEDS(1, 21) }, { kind: 'new', seeds: [P, {}] },
     { kind: 'submit', answers: [ANS(1, 'a')] }]
   for (const practice of bad) assert.equal((await s.raw({ ...s.msg(), practice })).status, 400)
   assert.equal(s.messages.length, 0)
