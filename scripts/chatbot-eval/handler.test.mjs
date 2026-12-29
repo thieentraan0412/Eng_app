@@ -376,6 +376,40 @@ test('gợi ý từ: tách khỏi câu, không lọt vào nội dung tin; AI qu�
   assert.deepEqual(data.practice.tasks.map((t) => [t.vi, t.hints]), [['Trồng cây xanh.', [H1]], ['Giảm ô nhiễm.', [H2]], ['Câu ba.', undefined]])
 })
 
+test('gợi ý từ: kèm pattern hoặc collocation của từ; các cụm ngăn bằng dấu phẩy vẫn tách đúng', async () => {
+  const U1 = { ...H1, use: 'plant green trees' }
+  const U2 = { ...H2, use: 'reduce pollution in sth' }
+  for (const [hints, want] of [
+    ['cây xanh = green tree (n) [plant green trees]; ô nhiễm = pollution (n) [reduce pollution in sth]', [U1, U2]],
+    ['cây xanh = green tree (n) [plant green trees], ô nhiễm = pollution (n) [reduce pollution in sth].', [U1, U2]],
+    ['cây xanh = green tree (n), ô nhiễm → pollution (n)', [H1, H2]], // lỗi thật ngày 29/12/2026: dồn thành một gợi ý
+    ['cây xanh = green tree (n) (plant green trees); ô nhiễm = pollution [reduce pollution in sth]', [U1, { ...U2, pos: '' }]],
+    // Bỏ cụm đi kèm hỏng, vẫn giữ từ: chép lại từ đó, tiếng Việt, không chứa từ đó, để trống
+    ['cây xanh = green tree (n) [green tree]; ô nhiễm = pollution (n) [giảm ô nhiễm]', [H1, H2]],
+    ['cây xanh = green tree (n) [be good for sb]; ô nhiễm = pollution (n) []', [H1, H2]],
+    ['ô nhiễm = pollution (n) [air, water pollution], cây xanh = green tree (n)', [{ ...H2, use: 'air, water pollution' }, H1]]]) {
+    const s = setup({ groq: [`${VI} || ${hints}`] })
+    const { data, content } = (await s.events(await s.raw({ ...s.msg('Câu mới'), practice: { ...P, kind: 'new' } }))).at(-1).message
+    assert.equal(content, VI)
+    assert.deepEqual(data.practice.tasks[0].hints, want, hints)
+  }
+  // Chấm bài: câu mới có cụm đi kèm, câu viết lại giữ nguyên cụm đã có
+  const s = setup({ groq: [review(5).replace('Câu mới đây.', 'Giảm ô nhiễm ngay.').replace('"next":', '"next_goi_y":"ô nhiễm = pollution (n) [reduce pollution in sth]","next":')] })
+  const ev = await s.events(await s.raw(submit(s, [ANS(1, 'One.', { hints: [U1] })])))
+  assert.deepEqual(ev.at(-1).message.data.practice.tasks.map((t) => t.hints), [[U1], [U2]])
+  assert.match(s.calls[0].body.messages[0].content, /MỘT pattern hoặc collocation/)
+})
+
+test('trên 10 câu mới thì Gemini ra trước, Groq dự phòng', async () => {
+  const lines = (n) => [Array.from({ length: n }, (_, i) => `${i + 1}. Câu số ${i + 1}.`).join('\n')]
+  for (const [n, gemini, order] of [[10, lines(10), ['groq']], [20, lines(20), ['gemini']], [20, 429, ['gemini', 'groq']]]) {
+    const s = setup({ groq: lines(n), gemini })
+    const ev = await s.events(await s.raw({ ...s.msg('câu mới'), practice: { kind: 'new', seeds: SEEDS(1, n) } }))
+    assert.equal(ev.at(-1).message.data.practice.tasks.length, n)
+    assert.deepEqual(s.calls.map((c) => c.name), order)
+  }
+})
+
 test('gợi ý từ: đề cho AI đòi mọi cụm từ của câu, không giới hạn 2-4 cụm', async () => {
   const a = setup({ groq: [VI] }) // ra câu mới
   await a.events(await a.raw({ ...a.msg('Câu mới'), practice: { ...P, kind: 'new' } }))

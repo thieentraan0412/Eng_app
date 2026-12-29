@@ -274,8 +274,8 @@ async function runJob(job: PracticeRequest, past: Past, deps: Deps, signal: Abor
     ? [{ role: 'system', content: reviewPrompt(job, past) }, { role: 'user', content: reviewInput(job.answers) }]
     : [{ role: 'system', content: newSentencePrompt(job.seeds, past) }, { role: 'user', content: 'Cho tôi câu tiếng Việt.' }]
   const last = deps.providers[deps.providers.length - 1]
-  // Chấm từ 3 câu: Groq (8.000 token/phút) hay bị cắt giữa chừng, nên để Gemini chấm trước
-  const first = grading && count > 2 ? [...deps.providers].reverse() : deps.providers
+  // Chấm từ 3 câu, hoặc ra trên 10 câu: Groq (8.000 token/phút) hay bị cắt giữa chừng, nên để Gemini làm trước
+  const first = count > (grading ? 2 : 10) ? [...deps.providers].reverse() : deps.providers
   for (const [i, p] of [...first, last, last].entries()) {
     const again = i - deps.providers.length + 1 // lần gọi lại thứ mấy, càng về sau nghỉ càng lâu
     if (again > 0) await new Promise((r) => setTimeout(r, deps.retryDelay * again))

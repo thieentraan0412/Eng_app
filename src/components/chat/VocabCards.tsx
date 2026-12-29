@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import Icon from '../Icon'
 import QuickDecks from '../QuickDecks'
+import { phraseKind } from '../../services/enrich'
 import { quickDecks } from '../../services/recentDecks'
 import type { Deck } from '../../services/cloud/CloudApiClient'
 import type { VocabItem } from '../../services/cloud/chatCloud'
@@ -15,11 +16,14 @@ export interface SaveProps {
   onSaved: (key: string) => void
 }
 
+const useLabel = (use: string) => (phraseKind(use) === 'pattern' ? 'Pattern' : 'Collocation')
+
 // Từ trợ lý gợi ý. Từ loại và nghĩa do AI viết nên luôn cho sửa trước khi lưu.
 export default function VocabCards({
   items,
   messageId,
   hint = false,
+  lead,
   decks,
   saved,
   onSave,
@@ -28,63 +32,72 @@ export default function VocabCards({
   items: VocabItem[]
   messageId: string
   hint?: boolean // gợi ý cho câu cần dịch: cụm tiếng Việt đứng trước
+  lead?: ReactNode // nằm trên danh sách từ, chung khung
 }) {
   const [open, setOpen] = useState<number | null>(null)
   return (
     <div className="chat-vocab">
       {!hint && <h3>Từ nên học</h3>}
-      <ul aria-label={hint ? 'Gợi ý từ khó' : undefined}>
-        {items.map((item, i) => {
-          // Câu viết lại mang theo gợi ý cũ sang tin mới: nhớ theo chính từ đó để khỏi lưu trùng
-          const key = hint ? `hint:${item.word}:${item.meaning}` : `${messageId}:${i}`
-          return (
-            <li key={i}>
-              {open === i ? (
-                <SaveForm
-                  item={item}
-                  decks={decks}
-                  onCancel={() => setOpen(null)}
-                  onSave={async (edited, deckId) => {
-                    await onSave(edited, deckId)
-                    onSaved(key)
-                    setOpen(null)
-                  }}
-                />
-              ) : (
-                <div className="chat-word">
-                  <div>
-                    <p>
-                      {hint && `${item.meaning} → `}
-                      <b lang="en">{item.word}</b>
-                      {item.pos && <i>{item.pos}</i>}
-                      {!hint && <span>{item.meaning}</span>}
-                    </p>
-                    {item.example && (
-                      <p className="chat-word-ex" lang="en">
-                        {item.example}
+      {lead}
+      {items.length > 0 && (
+        <ul aria-label={hint ? 'Gợi ý từ khó' : undefined}>
+          {items.map((item, i) => {
+            // Câu viết lại mang theo gợi ý cũ sang tin mới: nhớ theo chính từ đó để khỏi lưu trùng
+            const key = hint ? `hint:${item.word}:${item.meaning}` : `${messageId}:${i}`
+            return (
+              <li key={i}>
+                {open === i ? (
+                  <SaveForm
+                    item={item}
+                    decks={decks}
+                    onCancel={() => setOpen(null)}
+                    onSave={async (edited, deckId) => {
+                      await onSave(edited, deckId)
+                      onSaved(key)
+                      setOpen(null)
+                    }}
+                  />
+                ) : (
+                  <div className="chat-word">
+                    <div>
+                      <p>
+                        {hint && `${item.meaning} → `}
+                        <b lang="en">{item.word}</b>
+                        {item.pos && <i>{item.pos}</i>}
+                        {!hint && <span>{item.meaning}</span>}
                       </p>
+                      {item.use && (
+                        <p className="chat-word-ex">
+                          {useLabel(item.use)}: <span lang="en">{item.use}</span>
+                        </p>
+                      )}
+                      {item.example && (
+                        <p className="chat-word-ex" lang="en">
+                          {item.example}
+                        </p>
+                      )}
+                    </div>
+                    {saved[key] ? (
+                      <span className="chat-word-ok">
+                        <Icon name="check" /> Đã lưu
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn small"
+                        aria-label={`Lưu từ ${item.word}`}
+                        onClick={() => setOpen(i)}
+                      >
+                        <Icon name="save" /> Lưu
+                      </button>
                     )}
                   </div>
-                  {saved[key] ? (
-                    <span className="chat-word-ok">
-                      <Icon name="check" /> Đã lưu
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn small"
-                      aria-label={`Lưu từ ${item.word}`}
-                      onClick={() => setOpen(i)}
-                    >
-                      <Icon name="save" /> Lưu
-                    </button>
-                  )}
-                </div>
-              )}
-            </li>
-          )
-        })}
-      </ul>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </div>
   )
 }
@@ -142,6 +155,12 @@ function SaveForm({
         <span>Nghĩa</span>
         <input {...field('meaning')} aria-invalid={missing === 'meaning'} />
       </label>
+      {item.use && (
+        <label>
+          <span>{useLabel(draft.use || item.use)}</span>
+          <input {...field('use')} lang="en" />
+        </label>
+      )}
       <label>
         <span>Ví dụ</span>
         <textarea {...field('example')} rows={2} lang="en" />

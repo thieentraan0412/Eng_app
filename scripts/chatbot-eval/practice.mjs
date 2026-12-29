@@ -62,7 +62,9 @@ const badSentence = ({ vi, hints = [] }) => {
   if (/\b(the|for|not|with|would|many)\b/i.test(vi)) return 'câu mới lẫn tiếng Anh'
   if (!hints.length) return 'thiếu gợi ý từ khó'
   const stray = hints.find((h) => !plain(h.vi).split(/\s+/).every((w) => plain(vi).includes(w)))
-  return stray ? `gợi ý "${stray.vi}" không có trong câu` : null
+  if (stray) return `gợi ý "${stray.vi}" không có trong câu`
+  const bare = hints.filter((h) => !h.use)
+  return bare.length > hints.length / 3 ? `${bare.length}/${hints.length} gợi ý thiếu pattern hoặc collocation` : null
 }
 
 async function run(p) {

@@ -12,12 +12,14 @@ export interface Provider {
 export const forGrading = (p: Provider, answers: number, schema: unknown): Provider => ({
   ...p,
   // Groq không cho ép khuôn JSON cùng lúc với chữ chạy dần
-  extra: { ...p.extra, max_tokens: answers > 2 ? 5400 : 3000, ...(p.name === 'gemini' ? { response_format: { type: 'json_schema', json_schema: { name: 'review', schema } } } : {}) },
+  extra: { ...p.extra, max_tokens: answers <= 2 ? 3000 : p.name === 'groq' ? 5400 : 7000, ...(p.name === 'gemini' ? { response_format: { type: 'json_schema', json_schema: { name: 'review', schema } } } : {}) },
 })
 
-/** Cấu hình khi ra nhiều câu một lượt: phần suy nghĩ của Groq cũng tính vào độ dài, 1200 dễ bị cắt */
-export const forSentences = (p: Provider, count: number): Provider =>
-  count === 1 ? p : { ...p, extra: { ...p.extra, max_tokens: count > 5 ? 4500 : 2500 } }
+/** Cấu hình khi ra câu mới: mỗi câu kèm gợi ý chừng 250 token, và phần suy nghĩ của Groq cũng tính vào độ dài */
+export const forSentences = (p: Provider, count: number): Provider => {
+  const most = p.name === 'groq' ? 5400 : 8000
+  return { ...p, extra: { ...p.extra, max_tokens: count > 10 ? most : count > 5 ? 4500 : count > 1 ? 2500 : 2000 } }
+}
 
 export interface ChatTurn {
   role: 'system' | 'user' | 'assistant'

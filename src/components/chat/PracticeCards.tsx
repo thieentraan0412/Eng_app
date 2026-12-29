@@ -1,6 +1,8 @@
 import { Fragment, useId, useRef, useState, type ReactNode } from 'react'
 import VocabCards, { type SaveProps } from './VocabCards'
 import { listNos } from '../../services/chatPractice'
+import { exampleVi } from '../../services/practiceLibrary'
+import { patternForm } from '../../data/patternForms'
 import type { PracticeResult, PracticeReview, PracticeTask } from '../../services/cloud/chatCloud'
 
 export const tone = (r: PracticeResult) => (r.passed ? 'is-ok' : r.score >= 5 ? 'is-warn' : 'is-bad')
@@ -198,6 +200,26 @@ function PracticeReviewCard({
   )
 }
 
+/** Pattern ghi rõ loại từ ở từng chỗ trống. Pattern tự thêm thì hiện như đã nhập, chữ trong [ ] cũng thành chỗ trống */
+function PatternText({ pattern }: { pattern: string }) {
+  const form = patternForm(pattern)?.form ?? pattern
+  return (
+    <>
+      {form.split(/\[(.+?)\]/).map((part, i) =>
+        i % 2 ? (
+          <span className="chat-slot" key={i}>
+            {part}
+          </span>
+        ) : (
+          <b lang="en" key={i}>
+            {part}
+          </b>
+        ),
+      )}
+    </>
+  )
+}
+
 /** held: số câu mới đang chờ các câu viết lại đạt hết */
 function nextLine(tasks: PracticeTask[], open: boolean, held: number): string {
   const redo = tasks.filter((t) => t.redo)
@@ -248,10 +270,17 @@ export function PracticeForm({
   const formId = useId()
   const missing = tasks.filter((_, i) => !answers[i]?.trim())
   const ready = missing.length === 0 && !busy
+  const boxes = () => [...(formRef.current?.querySelectorAll<HTMLTextAreaElement>('.chat-task-card > textarea') ?? [])]
+  /** Sang ô khác: cuộn cho thấy cả đề lẫn ô viết. Thẻ cao hơn khung nhìn thì ưu tiên ô viết */
+  const goTo = (b: HTMLTextAreaElement) => {
+    b.focus({ preventScroll: true })
+    b.closest('.chat-task')?.scrollIntoView({ block: 'nearest' })
+    b.scrollIntoView({ block: 'nearest' })
+  }
   /** Các ô có thể nằm xa nhau: đưa con trỏ tới ô đầu tiên còn trống. false = đã viết đủ */
   const toEmptyBox = () => {
-    const empty = [...(formRef.current?.querySelectorAll<HTMLTextAreaElement>('.chat-task-card > textarea') ?? [])].find((b) => !b.value.trim())
-    empty?.focus()
+    const empty = boxes().find((b) => !b.value.trim())
+    if (empty) goTo(empty)
     return Boolean(empty)
   }
 
@@ -260,7 +289,10 @@ export function PracticeForm({
     const current = open && t === (missing[0] ?? tasks.at(-1)) // nơi "Về bài đang làm" dẫn tới
     const inputId = `${formId}-${t.no}`
     const hints = t.hints ?? []
-    const showHints = hints.length > 0 && hinted.includes(t.no)
+    const usage = patternForm(t.pattern)?.note
+    const hasHints = hints.length > 0 || Boolean(t.example || usage)
+    const showHints = hasHints && hinted.includes(t.no)
+    const sampleVi = exampleVi(t.example)
     const name = t.redo ? `Viết lại câu ${t.no}` : open ? `Dịch câu ${t.no} sang tiếng Anh` : `Câu ${t.no} – Câu mới`
     return (
       <div className="chat-task" key={t.no} id={current ? 'chat-open-task' : undefined}>
@@ -272,23 +304,36 @@ export function PracticeForm({
           <div>
             <p>{t.vi}</p>
             <small>
-              Chủ đề: {t.topic} · Pattern: <b lang="en">{t.pattern}</b> ({t.meaning})
+              Chủ đề: {t.topic} · Pattern: <PatternText pattern={t.pattern} /> ({t.meaning})
             </small>
-            {hints.length > 0 && (
+            {hasHints && (
               <button
                 type="button"
                 className="btn small chat-hint-btn"
                 aria-expanded={showHints}
                 onClick={() => setHinted(showHints ? hinted.filter((no) => no !== t.no) : [...hinted, t.no])}
               >
-                {showHints ? 'Ẩn gợi ý' : `Gợi ý (${hints.length} từ)`}
+                {showHints ? 'Ẩn gợi ý' : hints.length ? `Gợi ý (${hints.length} từ)` : 'Gợi ý'}
               </button>
             )}
           </div>
           {showHints && (
             <VocabCards
               hint
-              items={hints.map((h) => ({ word: h.word, pos: h.pos, meaning: h.vi, example: '' }))}
+              lead={
+                (t.example || usage) && (
+                  <div className="chat-hint-ex">
+                    {t.example && (
+                      <p>
+                        Ví dụ dùng pattern: <b lang="en">{t.example}</b>
+                      </p>
+                    )}
+                    {sampleVi && <p className="is-soft">{sampleVi}</p>}
+                    {usage && <p>Cách dùng: {usage}</p>}
+                  </div>
+                )
+              }
+              items={hints.map((h) => ({ word: h.word, pos: h.pos, meaning: h.vi, example: '', use: h.use }))}
               messageId={messageId}
               {...saving}
             />
@@ -303,8 +348,19 @@ export function PracticeForm({
               value={answers[i] ?? ''}
               onChange={(e) => onAnswer(i, e.target.value)}
               onKeyDown={(e) => {
-                // Enter: sang ô còn trống, đủ hết thì nộp. Bộ gõ đang ghép chữ thì để yên.
-                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
+                // Bộ gõ đang ghép chữ thì để yên
+                if (e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
+                // Tab: sang thẳng ô kế, bỏ qua nút gợi ý (Shift+Tab vẫn tới được). Ô cuối thì theo mặc định: tới nút nộp.
+                if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                  const list = boxes()
+                  const next = list[list.indexOf(e.currentTarget) + 1]
+                  if (!next) return
+                  e.preventDefault()
+                  goTo(next)
+                  return
+                }
+                // Enter: sang ô còn trống, đủ hết thì nộp
+                if (e.key !== 'Enter') return
                 e.preventDefault()
                 if (!toEmptyBox() && ready) onSubmit()
               }}

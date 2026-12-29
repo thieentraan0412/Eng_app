@@ -504,6 +504,28 @@ li:focus-within > .chat-thread-tools {
 .chat-vocab li + li {
   border-top: 1px solid var(--border);
 }
+/* Gợi ý luyện viết: câu mẫu của pattern, nằm trên các từ */
+.chat-hint-ex {
+  padding: 9px 14px;
+}
+.chat-hint-ex p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.chat-hint-ex b {
+  font-weight: 650;
+}
+.chat-hint-ex .is-soft {
+  font-size: 13px;
+  color: var(--text-soft);
+}
+.chat-hint-ex p + p:not(.is-soft) {
+  margin-top: 4px;
+}
+.chat-hint-ex + ul {
+  border-top: 1px solid var(--border);
+}
 .chat-word {
   display: flex;
   align-items: center;
@@ -840,6 +862,9 @@ li:focus-within > .chat-thread-tools {
 .chat-task + .chat-task {
   margin-top: 16px;
 }
+.chat-task {
+  scroll-margin: 12px; /* nhảy ô bằng phím Tab: thẻ không dính sát mép khung */
+}
 .chat-task-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -871,6 +896,16 @@ li:focus-within > .chat-thread-tools {
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--text-soft);
+}
+/* Chỗ trống trong pattern: noun, V, mệnh đề… */
+.chat-slot {
+  display: inline-block; /* không ngắt giữa ô, kẻo một chỗ trống trông như hai */
+  max-width: 100%;
+  margin: 1px 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--primary-soft);
+  color: var(--text);
 }
 .chat-hint-btn {
   margin-top: 8px;

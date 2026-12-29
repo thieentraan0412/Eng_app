@@ -12,7 +12,7 @@ import { hasChatAccess, type VocabItem } from '../services/cloud/chatCloud'
 import { lookupWordDetails } from '../services/dictionaryDetails'
 import { rememberDeck } from '../services/recentDecks'
 import { translate, translateOnline } from '../services/translation'
-import { fetchEnrichment, searchSentences, shortPos } from '../services/enrich'
+import { fetchEnrichment, phraseKind, searchSentences, shortPos } from '../services/enrich'
 import { track, useStudyTime } from '../services/studyTracker'
 import type { PageKey } from '../pages/pages'
 import DashboardPage from '../pages/DashboardPage'
@@ -281,8 +281,12 @@ export default function AppLayout() {
   // Lưu từ do Trợ lý gợi ý: dùng đúng nội dung người dùng vừa duyệt, phiên âm lấy từ từ điển
   const handleSaveChatWord = async (item: VocabItem, deckId?: string) => {
     const { phonetic } = await lookupWordDetails(item.word)
+    const use = item.use?.trim()
     await handleSaveWord(
-      { word: item.word, meaning: item.meaning, pos: item.pos.trim(), example: item.example, phonetic, inferPos: false },
+      {
+        word: item.word, meaning: item.meaning, pos: item.pos.trim(), example: item.example, phonetic, inferPos: false,
+        ...(use ? { [phraseKind(use)]: use } : {}),
+      },
       deckId,
     )
   }

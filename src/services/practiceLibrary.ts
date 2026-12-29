@@ -26,6 +26,10 @@ export interface Pattern {
   example: string
 }
 
+const EXAMPLE_VI = new Map(PATTERN_GROUPS.flatMap((g) => g.items.map((i) => [i.ex, i.exVi])))
+/** Bản dịch câu mẫu của pattern có sẵn trong app; pattern tự thêm thì không có */
+export const exampleVi = (example: string) => EXAMPLE_VI.get(example)
+
 interface Rows {
   topics: Topic[]
   groups: Group[]

@@ -186,6 +186,10 @@ export interface Phrases {
   patterns: Pattern[]
 }
 
+/** Cụm có chỗ trống (sb, sth, doing…) là pattern, còn lại là collocation */
+export const phraseKind = (phrase: string): 'pattern' | 'collocation' =>
+  /\b(sb|sth|doing|v-ing|adj)\b|\bto (do|v)$|\+|…/i.test(phrase) ? 'pattern' : 'collocation'
+
 // Giới từ đứng sau gần như từ nào cũng được (chỉ nơi chốn, thời gian…): đòi hỏi gặp nhiều hơn hẳn
 const LOOSE = new Set(['in', 'as', 'by', 'from', 'at'])
 

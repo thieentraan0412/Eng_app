@@ -1,7 +1,7 @@
 // Luyện viết câu trong mục Trợ lý: chọn pattern + chủ đề cho câu mới, và biết
 // bài nào đang chờ nộp. AI đặt câu và chấm (supabase/functions/chat/practice.ts).
 import type { PatternLevel } from '../data/task2Patterns'
-import type { ChatMessage, PracticeAnswer, PracticeRequest, PracticeSeed, PracticeTask } from './cloud/chatCloud'
+import type { ChatMessage, PracticeAnswer, PracticeHint, PracticeRequest, PracticeSeed, PracticeTask } from './cloud/chatCloud'
 import type { Library, Pattern } from './practiceLibrary'
 
 export const LEVELS: { id: PatternLevel; label: string }[] = [
@@ -61,6 +61,18 @@ function lowest<T>(items: T[], score: (x: T) => number): T {
   return pool[Math.floor(Math.random() * pool.length)]
 }
 
+/** Hàm chat bản cũ có lúc dồn mấy gợi ý vào một (vi: "a = b (n), c"): tách ra từng cụm */
+function splitHint(h: PracticeHint): PracticeHint[] {
+  if (!/[=→]/.test(h.vi)) return [h]
+  const parts = `${h.vi} = ${h.word} (${h.pos})`.split(/,(?=[^,]*[=→])/)
+  if (h.vi.length >= 80) parts.pop() // vi bị cắt ở 80 chữ: cặp cuối ghép nhầm
+  return parts.flatMap((x) => {
+    const m = x.match(/^\s*([^=→]+?)\s*[=→]\s*([^(=→]+?)\s*(?:\(([^)]*)\))?\s*$/)
+    return m ? [{ vi: m[1], word: m[2], pos: m[3] ?? '' }] : []
+  })
+}
+const fixHints = (t: PracticeTask): PracticeTask => (t.hints ? { ...t, hints: t.hints.flatMap(splitHint) } : t)
+
 /**
  * Đề bài trong câu trả lời của trợ lý. Tin của bản đầu tiên lưu một câu duy nhất
  * dạng {kind: 'new', pattern, …, vi} nên phải đổi sang dạng hiện nay.
@@ -68,7 +80,7 @@ function lowest<T>(items: T[], score: (x: T) => number): T {
 export function tasksOf(m: ChatMessage): PracticeTask[] {
   const p = m.data.practice
   if (m.role !== 'assistant' || !p) return []
-  if (p.kind === 'task' || p.kind === 'review') return p.tasks
+  if (p.kind === 'task' || p.kind === 'review') return p.tasks.map(fixHints)
   if (p.kind !== 'new' || 'seeds' in p) return []
   const { vi } = p as Partial<PracticeTask>
   return vi ? [{ ...p, no: p.no ?? 1, level: p.level ?? '', vi }] : []

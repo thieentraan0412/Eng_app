@@ -10,6 +10,7 @@ export interface VocabItem {
   pos: string
   meaning: string
   example: string
+  use?: string // pattern hoặc collocation của từ, chỉ có ở gợi ý luyện viết
 }
 
 // ---------- Luyện viết câu (khớp với supabase/functions/chat/practice.ts) ----------
@@ -26,6 +27,7 @@ export interface PracticeHint {
   vi: string
   word: string
   pos: string
+  use?: string // pattern hoặc collocation của từ; không có: AI quên, hoặc câu ra từ bản cũ
 }
 export interface PracticeTask extends PracticeSeed {
   vi: string // câu tiếng Việt cần viết sang tiếng Anh

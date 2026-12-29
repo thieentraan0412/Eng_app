@@ -81,8 +81,14 @@ var text = (v, max) => typeof v === "string" ? v.replace(/\*\*|`/g, "").replace(
 var MAX_HINTS = 12;
 var words = (s) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 var plain = (s) => words(s.normalize("NFD").replace(/\p{M}/gu, ""));
+var VIETNAMESE = /[đăơưạ-ỹ]/i;
+function cleanUse(raw, word) {
+  const use = text(raw, 80);
+  const has = words(word).trim().split(" ").some((w) => words(use).includes(` ${w.slice(0, 4)}`));
+  return use && has && !VIETNAMESE.test(use) && words(use) !== words(word) ? { use } : {};
+}
 function cleanHints(rows, pattern) {
-  const hints = rows.map((h) => ({ vi: text(h.vi, 80), word: text(h.word, 80), pos: text(h.pos, 20) })).filter((h) => h.vi && /[a-z]/i.test(h.word) && !/[đăơưạ-ỹ]/i.test(h.word) && !words(pattern).includes(words(h.word))).filter((h, i, all) => all.findIndex((x) => x.vi === h.vi && x.word === h.word) === i).slice(0, MAX_HINTS);
+  const hints = rows.map((h) => ({ vi: text(h.vi, 80), word: text(h.word, 80), pos: text(h.pos, 20), ...cleanUse(h.use, text(h.word, 80)) })).filter((h) => h.vi && /[a-z]/i.test(h.word) && !VIETNAMESE.test(h.word) && !words(pattern).includes(words(h.word))).filter((h, i, all) => all.findIndex((x) => x.vi === h.vi && x.word === h.word) === i).slice(0, MAX_HINTS);
   return hints.length ? { hints } : {};
 }
 var ENGLISH = new Set("were would the for not with which that of and are was been have has had from by this these those they their what when while although because despite should could will into such".split(" "));
@@ -99,9 +105,9 @@ function readTask(s, full) {
   const [vi, ...rest] = full.split("||");
   const sentence = cleanSentence(vi).normalize("NFC");
   const inSentence = plain(sentence);
-  const rows = rest.join(";").split(/[;\n]/).map((x) => {
-    const m = x.match(/^(.+?)\s*[=→]\s*([^(]+?)\s*(?:\(([^)]*)\))?[\s."”]*$/);
-    return m ? { vi: m[1], word: m[2], pos: m[3] } : {};
+  const rows = rest.join(";").split(/[;\n]|(?<=[=→][^;\n]*),(?=[^,;\n]*[=→])/).map((x) => {
+    const m = x.match(/^(.+?)\s*[=→]\s*([^([]+?)\s*(?:\(([^)]*)\))?\s*(?:[[(]([^\])]*)[\])])?[\s."”]*$/);
+    return m ? { vi: m[1], word: m[2], pos: m[3], use: m[4] } : {};
   }).filter((h) => typeof h.vi === "string" && plain(h.vi).trim().split(" ").every((w) => inSentence.includes(` ${w} `)));
   return { ...s, vi: hasEnglish(sentence, s.pattern) ? "" : sentence, ...cleanHints(rows, s.pattern) };
 }
@@ -174,7 +180,7 @@ Nghĩa: ${s.meaning}
 Câu mẫu của pattern: ${s.example}
 Chủ đề: ${s.topic}${past.repeated.has(s.pattern) ? `
 Góc nhìn: ${ANGLES[s.no % ANGLES.length]}` : ""}`;
-var HINT_RULES = "MỌI cụm từ mang nghĩa của câu (danh từ, động từ, tính từ, trạng từ), lần lượt từ đầu đến cuối câu, không sót cụm nào; mỗi cụm chép từ câu, kèm tiếng Anh nguyên thể. Chỉ bỏ hư từ (và, của, là, những, rất…) và phần đã có trong pattern. Mẫu: cư dân đô thị = urban resident (n); xả thải = discharge waste (v); nghiêm trọng = serious (adj)";
+var HINT_RULES = "MỌI cụm từ mang nghĩa của câu (danh từ, động từ, tính từ, trạng từ), lần lượt từ đầu đến cuối câu, không sót cụm nào; mỗi cụm chép từ câu, kèm tiếng Anh nguyên thể, từ loại, rồi trong ngoặc vuông là MỘT pattern hoặc collocation thông dụng của chính từ tiếng Anh đó (2 đến 6 chữ, phải chứa từ đó; pattern thì viết với sb, sth, to do sth, doing sth). Các cụm ngăn nhau bằng dấu chấm phẩy. Chỉ bỏ hư từ (và, của, là, những, rất…) và phần đã có trong pattern của câu. Mẫu: cư dân đô thị = urban resident (n) [the needs of urban residents]; xả thải = discharge waste (v) [discharge waste into sth]; nghiêm trọng = serious (adj) [pose a serious threat to sth]";
 var sentenceRules = (list2, past, label) => {
   const others = past.used.filter((u) => !list2.some((s) => s.pattern === u.pattern)).slice(-12);
   return `${list2.length === 1 ? seedInfo(list2[0], past) : list2.map((s, i) => `[${label}${i + 1}]
@@ -263,7 +269,7 @@ Chỉ trả về một đối tượng JSON hợp lệ, không thêm chữ nào 
 ${p.answers.map((_, i) => `"cau${i + 1}": ${SAMPLE},`).join("\n")}
 "structures": [{"name":"help sb do sth","meaning":"giúp ai làm gì","examples":["Reading helps children learn new words.","Parks help residents relax."]}]${p.next.map((_, i) => `,
 "${nextKey(p.next, i)}": "câu tiếng Việt",
-"${nextKey(p.next, i)}_goi_y": "cụm = tiếng Anh (n); …"`).join("")}
+"${nextKey(p.next, i)}_goi_y": "cụm = tiếng Anh (n) [pattern hoặc collocation]; …"`).join("")}
 }`;
 }
 var SAMPLE = '{"compare":[{"vi":"Tập thể dục đều đặn","en":"Regular exercise","same":true},{"vi":"khỏe mạnh","en":"healthy","same":true}],"score":7,"comment":"một câu nhận xét chung","fixes":[{"from":"helps people staying","to":"helps people stay","why":"sau help sb là động từ nguyên mẫu"}],"good":[{"text":"Regular exercise","why":"cụm tự nhiên"}],"corrected":"Regular exercise helps people stay healthy.","better":"Regular exercise helps people of all ages stay physically healthy.","betterNotes":[{"text":"people of all ages","why":"làm ý cụ thể hơn"}]}';
@@ -301,7 +307,7 @@ function parseReview(full, p) {
   const rows = p.answers.map((_, i) => obj(raw[`cau${i + 1}`]));
   const fresh = p.next.map((s, i) => {
     const key = nextKey(p.next, i);
-    return readTask(s, `${text(raw[key], 500)} || ${text(raw[`${key}_goi_y`], 1e3)}`);
+    return readTask(s, `${text(raw[key], 500)} || ${text(raw[`${key}_goi_y`], 2e3)}`);
   });
   if (fresh.some((t) => !t.vi)) return null;
   const notes = (v) => list(v).map((n) => ({ text: text(n.text, 200), why: text(n.why, 300) })).filter((n) => n.text).slice(0, 3);
@@ -380,9 +386,12 @@ var SYSTEM_PROMPT = `Bạn là trợ lý học tiếng Anh cho người Việt, 
 var forGrading = (p, answers, schema) => ({
   ...p,
   // Groq không cho ép khuôn JSON cùng lúc với chữ chạy dần
-  extra: { ...p.extra, max_tokens: answers > 2 ? 5400 : 3e3, ...p.name === "gemini" ? { response_format: { type: "json_schema", json_schema: { name: "review", schema } } } : {} }
+  extra: { ...p.extra, max_tokens: answers <= 2 ? 3e3 : p.name === "groq" ? 5400 : 7e3, ...p.name === "gemini" ? { response_format: { type: "json_schema", json_schema: { name: "review", schema } } } : {} }
 });
-var forSentences = (p, count) => count === 1 ? p : { ...p, extra: { ...p.extra, max_tokens: count > 5 ? 4500 : 2500 } };
+var forSentences = (p, count) => {
+  const most = p.name === "groq" ? 5400 : 8e3;
+  return { ...p, extra: { ...p.extra, max_tokens: count > 10 ? most : count > 5 ? 4500 : count > 1 ? 2500 : 2e3 } };
+};
 var NO_QUOTA = { dayLimit: null, dayLeft: null, retryAfter: null };
 async function readQuota(res) {
   const int = (value) => {
@@ -734,7 +743,7 @@ async function runJob(job, past, deps2, signal) {
   const count = grading ? job.answers.length : job.seeds.length;
   const turns = grading ? [{ role: "system", content: reviewPrompt(job, past) }, { role: "user", content: reviewInput(job.answers) }] : [{ role: "system", content: newSentencePrompt(job.seeds, past) }, { role: "user", content: "Cho tôi câu tiếng Việt." }];
   const last = deps2.providers[deps2.providers.length - 1];
-  const first = grading && count > 2 ? [...deps2.providers].reverse() : deps2.providers;
+  const first = count > (grading ? 2 : 10) ? [...deps2.providers].reverse() : deps2.providers;
   for (const [i, p] of [...first, last, last].entries()) {
     const again = i - deps2.providers.length + 1;
     if (again > 0) await new Promise((r) => setTimeout(r, deps2.retryDelay * again));

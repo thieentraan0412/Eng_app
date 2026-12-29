@@ -23,6 +23,7 @@ export interface Hint {
   vi: string
   word: string
   pos: string
+  use?: string // pattern hoặc collocation của từ: "be effective in doing sth". Không có: AI quên, hoặc câu từ bản cũ
 }
 export interface Task extends Seed {
   vi: string
@@ -72,11 +73,19 @@ const MAX_HINTS = 12 // AI ghi mọi cụm của câu (dài nhất 22 từ); m�
 const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
 const plain = (s: string) => words(s.normalize('NFD').replace(/\p{M}/gu, '')) // bỏ dấu: "hoá" và "hóa" là một
 
+const VIETNAMESE = /[đăơưạ-ỹ]/i
+/** Cụm đi kèm từ gợi ý. Bỏ nếu lẫn tiếng Việt, chỉ chép lại từ đó, hoặc không chứa từ đó (so 4 chữ đầu, vì từ có thể đã chia) */
+function cleanUse(raw: unknown, word: string): { use?: string } {
+  const use = text(raw, 80)
+  const has = words(word).trim().split(' ').some((w) => words(use).includes(` ${w.slice(0, 4)}`))
+  return use && has && !VIETNAMESE.test(use) && words(use) !== words(word) ? { use } : {}
+}
+
 /** Bỏ gợi ý hỏng: thiếu một vế, vế tiếng Anh lại là tiếng Việt, từ đã nằm sẵn trong pattern, hoặc ghi lặp */
 function cleanHints(rows: Raw[], pattern: string): { hints?: Hint[] } {
   const hints = rows
-    .map((h) => ({ vi: text(h.vi, 80), word: text(h.word, 80), pos: text(h.pos, 20) }))
-    .filter((h) => h.vi && /[a-z]/i.test(h.word) && !/[đăơưạ-ỹ]/i.test(h.word) && !words(pattern).includes(words(h.word)))
+    .map((h) => ({ vi: text(h.vi, 80), word: text(h.word, 80), pos: text(h.pos, 20), ...cleanUse(h.use, text(h.word, 80)) }))
+    .filter((h) => h.vi && /[a-z]/i.test(h.word) && !VIETNAMESE.test(h.word) && !words(pattern).includes(words(h.word)))
     .filter((h, i, all) => all.findIndex((x) => x.vi === h.vi && x.word === h.word) === i)
     .slice(0, MAX_HINTS)
   return hints.length ? { hints } : {}
@@ -102,14 +111,15 @@ function hasEnglish(raw: string, pattern: string): boolean {
   return copied || all.some((w) => ENGLISH.has(w)) || (all.length > 3 && marked.length < all.length * 0.3)
 }
 
-/** Một câu AI vừa ra, kèm gợi ý. Câu lẫn tiếng Anh thì vi rỗng, coi như chưa ra câu: "Câu tiếng Việt. || di sản văn hoá = cultural heritage (n); khám phá = explore (v)" */
+/** Một câu AI vừa ra, kèm gợi ý. Câu lẫn tiếng Anh thì vi rỗng, coi như chưa ra câu: "Câu tiếng Việt. || di sản văn hoá = cultural heritage (n) [preserve cultural heritage]; khám phá = explore (v) [explore sth in depth]" */
 function readTask(s: Seed, full: string): Task {
   const [vi, ...rest] = full.split('||')
   const sentence = cleanSentence(vi).normalize('NFC')
   const inSentence = plain(sentence)
-  const rows = rest.join(';').split(/[;\n]/).map((x): Raw => {
-    const m = x.match(/^(.+?)\s*[=→]\s*([^(]+?)\s*(?:\(([^)]*)\))?[\s."”]*$/)
-    return m ? { vi: m[1], word: m[2], pos: m[3] } : {}
+  // AI có lúc ngăn các cụm bằng dấu phẩy: chỉ cắt ở dấu phẩy nằm giữa hai cặp "cụm = từ"
+  const rows = rest.join(';').split(/[;\n]|(?<=[=→][^;\n]*),(?=[^,;\n]*[=→])/).map((x): Raw => {
+    const m = x.match(/^(.+?)\s*[=→]\s*([^([]+?)\s*(?:\(([^)]*)\))?\s*(?:[[(]([^\])]*)[\])])?[\s."”]*$/)
+    return m ? { vi: m[1], word: m[2], pos: m[3], use: m[4] } : {}
   })
     // AI có lúc thêm từ cùng chủ đề nhưng không nằm trong câu: chỉ giữ cụm mà chữ nào cũng có trong câu
     .filter((h) => typeof h.vi === 'string' && plain(h.vi).trim().split(' ').every((w) => inSentence.includes(` ${w} `)))
@@ -184,7 +194,7 @@ Câu mẫu của pattern: ${s.example}
 Chủ đề: ${s.topic}${past.repeated.has(s.pattern) ? `\nGóc nhìn: ${ANGLES[s.no % ANGLES.length]}` : ''}`
 
 // Khi chấm bài, gợi ý nằm ở khóa riêng: để chung dòng với câu mới thì Gemini hay viết luôn câu đó bằng tiếng Anh
-const HINT_RULES = 'MỌI cụm từ mang nghĩa của câu (danh từ, động từ, tính từ, trạng từ), lần lượt từ đầu đến cuối câu, không sót cụm nào; mỗi cụm chép từ câu, kèm tiếng Anh nguyên thể. Chỉ bỏ hư từ (và, của, là, những, rất…) và phần đã có trong pattern. Mẫu: cư dân đô thị = urban resident (n); xả thải = discharge waste (v); nghiêm trọng = serious (adj)'
+const HINT_RULES = 'MỌI cụm từ mang nghĩa của câu (danh từ, động từ, tính từ, trạng từ), lần lượt từ đầu đến cuối câu, không sót cụm nào; mỗi cụm chép từ câu, kèm tiếng Anh nguyên thể, từ loại, rồi trong ngoặc vuông là MỘT pattern hoặc collocation thông dụng của chính từ tiếng Anh đó (2 đến 6 chữ, phải chứa từ đó; pattern thì viết với sb, sth, to do sth, doing sth). Các cụm ngăn nhau bằng dấu chấm phẩy. Chỉ bỏ hư từ (và, của, là, những, rất…) và phần đã có trong pattern của câu. Mẫu: cư dân đô thị = urban resident (n) [the needs of urban residents]; xả thải = discharge waste (v) [discharge waste into sth]; nghiêm trọng = serious (adj) [pose a serious threat to sth]'
 
 /** label: tên của từng câu trong câu trả lời, chỉ cần khi ra nhiều câu */
 const sentenceRules = (list: Seed[], past: Past, label: string) => {
@@ -292,7 +302,7 @@ ${sentenceRules(p.next, past, 'next')}
 Chỉ trả về một đối tượng JSON hợp lệ, không thêm chữ nào bên ngoài, đúng khuôn sau (thay nội dung mẫu bằng bài thật):
 {
 ${p.answers.map((_, i) => `"cau${i + 1}": ${SAMPLE},`).join('\n')}
-"structures": [{"name":"help sb do sth","meaning":"giúp ai làm gì","examples":["Reading helps children learn new words.","Parks help residents relax."]}]${p.next.map((_, i) => `,\n"${nextKey(p.next, i)}": "câu tiếng Việt",\n"${nextKey(p.next, i)}_goi_y": "cụm = tiếng Anh (n); …"`).join('')}
+"structures": [{"name":"help sb do sth","meaning":"giúp ai làm gì","examples":["Reading helps children learn new words.","Parks help residents relax."]}]${p.next.map((_, i) => `,\n"${nextKey(p.next, i)}": "câu tiếng Việt",\n"${nextKey(p.next, i)}_goi_y": "cụm = tiếng Anh (n) [pattern hoặc collocation]; …"`).join('')}
 }`
 }
 
@@ -336,7 +346,7 @@ function parseReview(full: string, p: { answers: Answer[]; next: Seed[] }): Part
   const rows = p.answers.map((_, i) => obj(raw[`cau${i + 1}`]))
   const fresh = p.next.map((s, i) => {
     const key = nextKey(p.next, i)
-    return readTask(s, `${text(raw[key], 500)} || ${text(raw[`${key}_goi_y`], 1000)}`)
+    return readTask(s, `${text(raw[key], 500)} || ${text(raw[`${key}_goi_y`], 2000)}`)
   })
   if (fresh.some((t) => !t.vi)) return null
   const notes = (v: unknown): Note[] =>
