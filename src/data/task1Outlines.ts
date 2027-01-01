@@ -2,6 +2,8 @@
 // Nguồn: DATA/compare.md (Structure 2 Compare) · DATA/trendandcompare.md (Linearthinking: Graph with Trend).
 // Câu khung, mẫu theo tình huống và bảng công thức chép theo hai file đó. Phần guide (gợi ý ô viết),
 // cách chia câu trong outline và mục "Bài mẫu (bổ sung)" của dạng Compare là phần bổ sung như ghi trong file.
+// Trang chỉ hiện phần guide (nút Tài liệu). Phần parts (câu khung từng câu) không hiện nữa: chỉ còn lấy màu hai
+// thân bài và số câu để ghép bài lưu theo bản cũ.
 import type { Seg, Tone } from './task2Outlines'
 
 export type T1TypeId = 'compare' | 'trend'
@@ -741,9 +743,6 @@ export const T1_TYPES: T1Type[] = [
 ]
 
 export const findT1Type = (id: string | null | undefined) => T1_TYPES.find((t) => t.id === id)
-
-/** Mọi câu của outline một dạng, theo thứ tự. */
-export const t1Lines = (t: T1Type) => t.parts.flatMap((p) => p.lines)
 
 const MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december'
 

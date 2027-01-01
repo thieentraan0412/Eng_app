@@ -1,8 +1,6 @@
 // Ảnh đề bài của Luyện Task 1 (biểu đồ, bảng, bản đồ, quy trình):
-//   PromptImageField — mục 1.1: ô tải ảnh (bấm chọn · kéo thả · chụp màn hình rồi dán Ctrl+V). Bọc luôn ô chữ
+//   PromptImageField — cột đề bài: ô tải ảnh (bấm chọn · kéo thả · chụp màn hình rồi dán Ctrl+V). Bọc luôn ô chữ
 //                      của đề, nên đang ở ô chữ mà dán ảnh cũng được.
-//   PromptBrief      — khung "Đề bài" trên đầu outline: chữ đề + ảnh để xem khi viết; thu gọn được, ghim được
-//                      (dính trên đầu cột khi cuộn).
 //   ImageViewer      — xem ảnh toàn màn hình: vừa khung / 100% / phóng to, thu nhỏ, kéo để di chuyển.
 // Ảnh lưu ở Supabase Storage (services/cloud/task1Images.ts), bài chỉ giữ đường dẫn.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type PointerEvent, type ReactNode } from 'react'
@@ -130,7 +128,7 @@ export function useBlockFileDrop() {
   }, [])
 }
 
-// ------------------------------------------------------------------ Mục 1.1: tải ảnh lên
+// ------------------------------------------------------------------ Cột đề bài: tải ảnh lên
 export function PromptImageField({
   essayId,
   image,
@@ -337,108 +335,6 @@ export function PromptImageField({
         onCancel={onCancelAsk}
       />
     </div>
-  )
-}
-
-// ------------------------------------------------------------------ Khung "Đề bài" trên đầu outline
-const BRIEF_KEY = 'task1_brief'
-interface BriefPref {
-  open: boolean
-  pin: boolean
-}
-function loadBrief(): BriefPref {
-  try {
-    const raw = localStorage.getItem(BRIEF_KEY)
-    if (raw) return { open: true, pin: false, ...(JSON.parse(raw) as Partial<BriefPref>) }
-  } catch {
-    /* bộ nhớ trình duyệt bị chặn — dùng mặc định */
-  }
-  return { open: true, pin: false }
-}
-
-export function PromptBrief({ prompt, image, onView, onEdit }: { prompt: string; image: T1Image | null; onView: () => void; onEdit: () => void }) {
-  const [pref, setPref] = useState<BriefPref>(loadBrief)
-  useEffect(() => {
-    try {
-      localStorage.setItem(BRIEF_KEY, JSON.stringify(pref))
-    } catch {
-      /* không nhớ được thì thôi */
-    }
-  }, [pref])
-  const set = (p: Partial<BriefPref>) => setPref((v) => ({ ...v, ...p }))
-  const text = prompt.trim()
-
-  if (!text && !image) {
-    return (
-      <div className="t1-brief is-empty">
-        <Icon name="image" />
-        <span>Chưa có đề bài. Dán chữ của đề và thêm ảnh biểu đồ ở mục 1.1 để xem ngay tại đây trong lúc viết.</span>
-        <button type="button" className="mt-mini" onClick={onEdit}>
-          <Icon name="pencil" />
-          Thêm đề bài
-        </button>
-      </div>
-    )
-  }
-
-  return (
-    <section className={cx('t1-brief', pref.pin && 'is-pinned', !pref.open && 'is-closed')} aria-label="Đề bài">
-      <header className="t1-brief-head">
-        <button type="button" className="t1-brief-toggle" aria-expanded={pref.open} aria-controls="t1-brief-body" onClick={() => set({ open: !pref.open })}>
-          <Icon name="down" />
-          <b>Đề bài</b>
-          {!pref.open && (
-            <span className="t1-brief-peek" lang={text ? 'en' : undefined}>
-              {text || 'Ảnh biểu đồ'}
-            </span>
-          )}
-        </button>
-        <span className="t1-brief-acts">
-          {image && (
-            <button type="button" className="mt-mini" onClick={onView} title="Xem ảnh đề bài toàn màn hình">
-              <Icon name="expand" />
-              Xem lớn
-            </button>
-          )}
-          <button
-            type="button"
-            className="mt-mini t1-pin"
-            aria-pressed={pref.pin}
-            onClick={() => set({ pin: !pref.pin })}
-            title={pref.pin ? 'Bỏ ghim: khung đề cuộn theo outline' : 'Ghim: khung đề luôn nằm trên đầu cột khi cuộn outline'}
-          >
-            <Icon name="pin" />
-            {pref.pin ? 'Đang ghim' : 'Ghim'}
-          </button>
-        </span>
-      </header>
-      {pref.open && (
-        <div className="t1-brief-body" id="t1-brief-body">
-          {text ? (
-            <p className="t1-brief-text" lang="en">
-              {text}
-            </p>
-          ) : (
-            <p className="t1-brief-none">
-              Chưa có chữ của đề.{' '}
-              <button type="button" className="mt-link" onClick={onEdit}>
-                Dán ở mục 1.1
-              </button>
-            </p>
-          )}
-          {image ? (
-            <ImageFrame image={image} onOpen={onView} className="is-brief" />
-          ) : (
-            <p className="t1-brief-none">
-              Chưa có ảnh biểu đồ.{' '}
-              <button type="button" className="mt-link" onClick={onEdit}>
-                Thêm ảnh ở mục 1.1
-              </button>
-            </p>
-          )}
-        </div>
-      )}
-    </section>
   )
 }
 

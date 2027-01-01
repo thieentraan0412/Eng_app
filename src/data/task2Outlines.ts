@@ -17,7 +17,7 @@ export interface Seg {
   /** Nội dung điền sẵn theo quan điểm người học đã chọn. */
   byChoice?: Record<string, string>
   /** Các cách điền vào chỗ trống, hoặc các chữ thay được cho chữ trong sách (bổ sung, không có trong sách).
-   *  Trang Luyện Task 2 cho bấm vào để chọn rồi ráp thành câu. */
+   *  Hiện chưa trang nào dùng (Luyện Task 2 đã thành trang giấy trắng). */
   options?: string[]
   /** Tiêu đề danh sách cách điền và nút bỏ chọn, khi khác mặc định (Chọn cách điền / Đổi chữ cùng nghĩa). */
   menu?: { title: string; reset: string }

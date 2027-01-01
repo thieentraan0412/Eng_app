@@ -1,29 +1,19 @@
-// Thành phần dùng chung của hai trang luyện viết theo bước: Luyện Task 1 và Luyện Task 2.
-// Cùng bố cục: danh sách bài → trang làm bài (outline bên trái, các bước bên phải), tự lưu lên cloud.
+// Thành phần dùng chung của hai trang luyện viết: Luyện Task 1 và Luyện Task 2.
+// Cùng bố cục: danh sách bài → trang làm bài (đề bên trái, một trang giấy trắng bên phải), tự lưu lên cloud.
+// Trang giấy không có câu khung hay gợi ý nào; tài liệu tra cứu chỉ hiện khi bấm nút Tài liệu, nằm dưới đề.
 // Class CSS nằm ở styles/mindmap.css (mt-*) và styles/task2coach.css (tc-*).
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-  Fragment,
-} from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import Icon from './Icon'
-import type { Seg, Tone } from '../data/task2Outlines'
+import EnglishTextarea from './EnglishTextarea'
+import type { PageKey } from '../pages/pages'
+import type { Tone } from '../data/task2Outlines'
+import { CloudApi } from '../services/cloud/CloudApiClient'
 import { errText } from '../services/cloud/cloudError'
 
 // ------------------------------------------------------------------ Chữ
 export const has = (s: string) => s.trim().length > 0
 export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 export const countWords = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0)
-
-export function appendText(cur: string, add: string): string {
-  const c = cur.replace(/\s+$/, '')
-  return c ? `${c} ${add}` : add
-}
 
 // "Hôm nay · 10:49" · "Hôm qua · 21:12" · "5 ngày trước"
 export function relTime(iso: string): string {
@@ -38,24 +28,6 @@ export function relTime(iso: string): string {
   if (diffDays < 30) return `${diffDays} ngày trước`
   return d.toLocaleDateString('vi-VN')
 }
-
-// ------------------------------------------------------------------ Chỗ chọn trong câu mẫu
-/** Một chỗ chọn được trong câu mẫu: outline · số câu · vị trí mảnh trong câu. */
-export const slotKey = (outlineId: string, no: number, i: number) => `${outlineId}:${no}:${i}`
-
-/** Chữ đã chọn cho các chỗ trống của một câu (theo vị trí mảnh); bỏ chữ không còn trong danh sách. */
-export function lineFills(fills: Record<string, string>, outlineId: string, l: { no: number; text: Seg[] }): Record<number, string> {
-  const out: Record<number, string> = {}
-  l.text.forEach((sg, i) => {
-    const v = fills[slotKey(outlineId, l.no, i)]
-    if (v && sg.options?.includes(v)) out[i] = v
-  })
-  return out
-}
-
-/** Câu mẫu đã thay chữ người học chọn vào chỗ trống. */
-export const withFills = (segs: Seg[], fills: Record<number, string>): Seg[] =>
-  segs.map((sg, i) => (fills[i] ? { ...sg, t: fills[i], blank: false, byChoice: undefined } : sg))
 
 // ------------------------------------------------------------------ Tự lưu lên cloud
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error'
@@ -128,216 +100,307 @@ export function useAutosave<S, R>(st: S, persist: (s: S) => Promise<R>, onSaved:
 }
 
 // ------------------------------------------------------------------ Khung trang làm bài
-/** Hàng trên cùng: quay lại danh sách · trạng thái lưu. */
-export function EditorTop({
+const SPLIT_KEY = 'coach_split'
+const SPLIT = { min: 26, max: 60, base: 40 } // bề rộng cột đề, % của khung
+const clampSplit = (n: number) => Math.min(SPLIT.max, Math.max(SPLIT.min, n))
+function loadSplit(): number {
+  try {
+    const n = Number(localStorage.getItem(SPLIT_KEY))
+    if (n) return clampSplit(n)
+  } catch {
+    /* bộ nhớ trình duyệt bị chặn — dùng bề rộng mặc định */
+  }
+  return SPLIT.base
+}
+
+/** Trang làm một bài: hàng trên (về danh sách · trạng thái lưu · nút Tài liệu), dưới là cột đề | vách kéo | giấy viết.
+ *  Tài liệu mở ở nửa dưới cột đề nên đề vẫn còn đó và trang giấy không đổi kích thước. */
+export function CoachDesk({
   onBack,
   leaving,
   save,
   saveErr,
   onRetry,
+  brief,
+  docs,
+  docsKey = '',
+  children,
 }: {
   onBack: () => void
   leaving: boolean
   save: SaveState
   saveErr: string
   onRetry: () => void
+  brief: ReactNode
+  docs: ReactNode
+  /** Đổi khóa = tài liệu sang mục khác: khung tài liệu cuộn về đầu. */
+  docsKey?: string
+  children: ReactNode
 }) {
+  const [docsOpen, setDocsOpen] = useState(false) // mỗi lần vào bài đều đóng, không nhớ
+  const [split, setSplit] = useState(loadSplit)
+  const desk = useRef<HTMLDivElement>(null)
+  const docsBtn = useRef<HTMLButtonElement>(null)
+  const docsBody = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_KEY, String(split))
+    } catch {
+      /* không nhớ được thì thôi */
+    }
+  }, [split])
+
+  // Mở tài liệu hoặc sang mục khác: đưa con trỏ vào khung tài liệu để cuộn / đọc tiếp bằng bàn phím
+  useEffect(() => {
+    if (docsOpen) docsBody.current?.focus({ preventScroll: true })
+  }, [docsOpen, docsKey])
+
+  const closeDocs = () => {
+    setDocsOpen(false)
+    docsBtn.current?.focus()
+  }
+
+  const onDrag = (e: PointerEvent<HTMLDivElement>) => {
+    const box = desk.current?.getBoundingClientRect()
+    if (!box?.width || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+    setSplit(clampSplit(Math.round(((e.clientX - box.left) / box.width) * 1000) / 10))
+  }
+  const onSplitKey = (e: KeyboardEvent) => {
+    const to = { ArrowLeft: split - 2, ArrowRight: split + 2, Home: SPLIT.min, End: SPLIT.max }[e.key]
+    if (to === undefined) return
+    e.preventDefault()
+    setSplit(clampSplit(to))
+  }
+
   return (
-    <div className="tc-top">
-      <button type="button" className="mt-link" onClick={onBack} disabled={leaving}>
-        <Icon name="left" />
-        Danh sách bài
-      </button>
-      {save === 'error' ? (
-        <span className="tc-save is-error" role="alert">
-          <Icon name="alert" />
-          Chưa lưu được: {saveErr}
-          <button type="button" className="mt-mini" onClick={onRetry}>
-            Thử lại
+    <div className="page mt-page tc-page tc-editor">
+      <div className="tc-top">
+        <button type="button" className="mt-link" onClick={onBack} disabled={leaving}>
+          <Icon name="left" />
+          Danh sách bài
+        </button>
+        <div className="tc-topend">
+          {save === 'error' ? (
+            <span className="tc-save is-error" role="alert">
+              <Icon name="alert" />
+              Chưa lưu được: {saveErr}
+              <button type="button" className="mt-mini" onClick={onRetry}>
+                Thử lại
+              </button>
+            </span>
+          ) : (
+            <span className={save === 'saved' ? 'tc-save is-saved' : 'tc-save'} role="status">
+              {save === 'saved' ? <Icon name="cloud" /> : <span className="tc-dot" aria-hidden="true" />}
+              {save === 'saved' ? 'Đã lưu' : 'Đang lưu…'}
+            </span>
+          )}
+          <button
+            ref={docsBtn}
+            type="button"
+            className={docsOpen ? 'mt-btn is-on' : 'mt-btn'}
+            aria-expanded={docsOpen}
+            aria-controls="tc-docs"
+            onClick={() => setDocsOpen((v) => !v)}
+          >
+            <Icon name="book" />
+            Tài liệu
           </button>
-        </span>
-      ) : (
-        <span className={save === 'saved' ? 'tc-save is-saved' : 'tc-save'} role="status">
-          {save === 'saved' ? <Icon name="cloud" /> : <span className="tc-dot" aria-hidden="true" />}
-          {save === 'saved' ? 'Đã lưu' : 'Đang lưu…'}
-        </span>
-      )}
+        </div>
+      </div>
+
+      <div className="tc-desk" ref={desk} style={{ '--tc-left': `${split}%` } as CSSProperties}>
+        <div className={docsOpen ? 'tc-left has-docs' : 'tc-left'}>
+          <section className="tc-brief" aria-labelledby="tc-brief-h">
+            <h2 id="tc-brief-h">Đề bài</h2>
+            {brief}
+          </section>
+          {docsOpen && (
+            <section
+              id="tc-docs"
+              className="tc-docs"
+              aria-labelledby="tc-docs-h"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') closeDocs()
+              }}
+            >
+              <header>
+                <h2 id="tc-docs-h">Tài liệu</h2>
+                <button type="button" className="mt-mini" onClick={closeDocs}>
+                  <Icon name="x" />
+                  Đóng
+                </button>
+              </header>
+              <div key={docsKey} ref={docsBody} className="tc-docsbody" tabIndex={-1}>
+                {docs}
+              </div>
+            </section>
+          )}
+        </div>
+        <div
+          className="tc-split"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Độ rộng cột đề bài"
+          aria-valuemin={SPLIT.min}
+          aria-valuemax={SPLIT.max}
+          aria-valuenow={Math.round(split)}
+          tabIndex={0}
+          title="Kéo để đổi độ rộng, nhấp đúp để về mặc định"
+          onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+          onPointerMove={onDrag}
+          onKeyDown={onSplitKey}
+          onDoubleClick={() => setSplit(SPLIT.base)}
+        />
+        {children}
+      </div>
     </div>
   )
 }
 
-export interface StepItem {
-  no: 1 | 2
-  label: string
-  done?: number
-  total?: number
-}
-
-/** Thanh 2 bước ở đầu cột phải. Bước có tiến độ đủ thì hiện dấu tích. */
-export function StepTabs({ steps, current, onGo }: { steps: StepItem[]; current: 1 | 2; onGo: (no: 1 | 2) => void }) {
-  return (
-    <nav className="tc-steps" aria-label="Các bước">
-      {steps.map((s, k) => {
-        const full = s.total !== undefined && s.done === s.total
-        return (
-          <button
-            key={s.no}
-            type="button"
-            className={['tc-stepbtn', current === s.no ? 'is-on' : '', full ? 'is-done' : ''].filter(Boolean).join(' ')}
-            aria-current={current === s.no ? 'step' : undefined}
-            onClick={() => onGo(s.no)}
-          >
-            <span className="tc-stepno">{full ? <Icon name="check" /> : s.no}</span>
-            <span className="tc-steptxt">
-              <small>Bước {s.no}</small>
-              <b>{s.label}</b>
-            </span>
-            {s.total !== undefined && <Progress done={s.done ?? 0} total={s.total} />}
-            {k === 0 && <span className="tc-steparrow" aria-hidden="true" />}
-          </button>
-        )
-      })}
-    </nav>
-  )
-}
-
-// ------------------------------------------------------------------ Câu mẫu
-/** Câu mẫu trong outline, vế tô màu như ô màu trong sách. Chỗ có danh sách cách điền thì bấm để chọn. */
-export function Sentence({
-  segs,
-  choice,
-  fills = {},
-  onPick,
+/** Trang giấy trắng để viết cả bài: không câu khung, không gạch lỗi, chỉ có số từ ở chân trang.
+ *  Chỉ nhận tiếng Anh, kể cả khi bộ gõ tiếng Việt đang bật. */
+export function Paper({
+  task,
+  prompt,
+  value,
+  min,
+  onChange,
+  onNavigate,
 }: {
-  segs: Seg[]
-  choice?: string
-  fills?: Record<number, string>
-  onPick?: (i: number, v: string | null) => void
+  task: 1 | 2
+  prompt: string
+  value: string
+  min: number
+  onChange: (v: string) => void
+  onNavigate?: (p: PageKey) => void
 }) {
-  const groups: { tone?: Tone; segs: { sg: Seg; i: number }[] }[] = []
-  segs.forEach((sg, i) => {
-    const last = groups[groups.length - 1]
-    if (!sg.label && last && last.tone === sg.tone && !last.segs[0].sg.label) last.segs.push({ sg, i })
-    else groups.push({ tone: sg.tone, segs: [{ sg, i }] })
-  })
+  const [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [viWarn, setViWarn] = useState<'none' | 'show' | 'hidden'>('none') // đã ẩn thì thôi báo tới khi mở lại bài
+  const empty = !has(value)
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value)
+    } catch {
+      const ta = document.createElement('textarea')
+      ta.value = value
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      ta.remove()
+    }
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1400)
+  }
+
+  /** Tạo một bản sao của bài ở trang Viết (có kiểm tra chính tả, ngữ pháp) rồi mở trang đó. */
+  const toWriting = async () => {
+    if (busy) return
+    setBusy(true)
+    setErr('')
+    try {
+      const head = prompt.trim().replace(/\s+/g, ' ')
+      await CloudApi.createWriting(head ? `Task ${task} – ${clip(head, 60)}` : `Bài Task ${task}`, value, countWords(value), `IELTS Task ${task}`)
+      onNavigate?.('writing')
+    } catch (e) {
+      setErr(`Không chép được sang trang Viết: ${errText(e)}. Bài vẫn còn ở đây.`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <p className="mt-sentence tc-otpl" lang="en">
-      {groups.map((gr, gi) => {
-        const inner = gr.segs.map(({ sg, i: k }) => {
-          if (sg.label) return <span key={k} className="mt-lb">{sg.t}</span>
-          const preset = choice ? sg.byChoice?.[choice] : undefined
-          if (sg.options && onPick) return <SlotPick key={k} seg={sg} value={fills[k] ?? preset} picked={Boolean(fills[k])} onPick={(v) => onPick(k, v)} />
-          if (preset) return <span key={k} className="mt-fill">{preset}</span>
-          if (sg.blank) return <span key={k} className="mt-blank" aria-label="chỗ trống" />
-          return sg.strong ? <b key={k}>{sg.t}</b> : <span key={k}>{sg.t}</span>
-        })
-        return gr.tone ? (
-          <span key={gi} className={`mt-ve t-${gr.tone}`}>
-            {inner}
-          </span>
-        ) : (
-          <span key={gi}>{inner}</span>
-        )
-      })}
-    </p>
+    <section className="tc-paper" aria-label="Bài viết">
+      <EnglishTextarea
+        className="tc-sheet"
+        lang="en"
+        value={value}
+        onChange={onChange}
+        onBlocked={() => setViWarn((v) => (v === 'none' ? 'show' : v))}
+        placeholder="Viết bài ở đây…"
+        aria-label="Nội dung bài viết"
+        spellCheck={false}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        data-lpignore="true"
+      />
+      {viWarn === 'show' && (
+        <p className="mt-warn" role="status">
+          <Icon name="alert" />
+          <span>Ô này chỉ nhận tiếng Anh. Bộ gõ tiếng Việt đang bật nên có thể mất chữ (“too” còn “to”), hãy chuyển bộ gõ sang tiếng Anh.</span>
+          <button type="button" className="mt-mini" onClick={() => setViWarn('hidden')}>
+            Ẩn
+          </button>
+        </p>
+      )}
+      {err && (
+        <p className="mt-warn" role="alert">
+          <Icon name="alert" />
+          {err}
+        </p>
+      )}
+      <footer className="tc-paperfoot">
+        <WordBar words={countWords(value)} min={min} />
+        <button type="button" className="mt-mini" onClick={() => void toWriting()} disabled={busy || empty} title="Tạo một bản sao ở trang Viết để kiểm tra chính tả, ngữ pháp">
+          <Icon name="pen" />
+          {busy ? 'Đang chép…' : 'Chép sang trang Viết'}
+        </button>
+        <button type="button" className="mt-mini" onClick={() => void copy()} disabled={empty}>
+          <Icon name={copied ? 'check' : 'copy'} />
+          {copied ? 'Đã chép' : 'Chép bài'}
+        </button>
+      </footer>
+    </section>
   )
 }
 
-/** Một chỗ trống (hoặc chữ thay được) trong câu mẫu: rê chuột hoặc bấm để mở danh sách cách điền. */
-function SlotPick({ seg, value, picked, onPick }: { seg: Seg; value?: string; picked: boolean; onPick: (v: string | null) => void }) {
-  // 'hover': đang rê chuột, rời ra là đóng · 'pin': đã bấm (hoặc mở bằng bàn phím), bấm ra ngoài mới đóng
-  const [open, setOpen] = useState<false | 'hover' | 'pin'>(false)
-  const wrap = useRef<HTMLSpanElement>(null)
-  const btn = useRef<HTMLButtonElement>(null)
-  const timer = useRef<number | undefined>(undefined)
-  const shown = value ?? seg.t
-  const items = () => Array.from(wrap.current?.querySelectorAll<HTMLButtonElement>('.tc-slotopt') ?? [])
-  const later = (fn: () => void, ms: number) => {
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(fn, ms)
-  }
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-
-  // Bấm mở thì đưa con trỏ vào cách đang chọn (rê chuột thì không giành con trỏ); bấm ra ngoài thì đóng
-  useEffect(() => {
-    if (!open) return
-    if (open === 'pin') {
-      const list = items()
-      ;(list.find((b) => b.getAttribute('aria-checked') === 'true') ?? list[0])?.focus()
-    }
-    const onDown = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('pointerdown', onDown)
-    return () => document.removeEventListener('pointerdown', onDown)
-  }, [open])
-
-  // Chỉ chuột mới mở bằng rê; màn cảm ứng thì bấm
-  const onEnter = (e: ReactPointerEvent) => {
-    if (e.pointerType === 'mouse') later(() => setOpen((o) => o || 'hover'), 120)
-  }
-  const onLeave = (e: ReactPointerEvent) => {
-    if (e.pointerType === 'mouse') later(() => setOpen((o) => (o === 'hover' ? false : o)), 200)
-  }
-
-  const onKey = (e: ReactKeyboardEvent) => {
-    if (!open) return
-    if (e.key === 'Escape' || e.key === 'Tab') {
-      setOpen(false)
-      if (e.key === 'Escape') btn.current?.focus()
-      return
-    }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-    e.preventDefault()
-    const list = items()
-    const at = list.indexOf(document.activeElement as HTMLButtonElement)
-    list[(at + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus()
-  }
-
-  const choose = (v: string | null) => {
-    window.clearTimeout(timer.current)
-    setOpen(false)
-    onPick(v)
-    btn.current?.focus()
-  }
-
+/** Chọn dạng đề; đã chọn thì có nút so với dạng app đoán. */
+export function TypeSelect({
+  value,
+  options,
+  onChange,
+  canCompare,
+  compared,
+  onCompare,
+  children,
+}: {
+  value: string
+  options: { id: string; label: string }[]
+  onChange: (id: string) => void
+  canCompare: boolean
+  compared: boolean
+  onCompare: () => void
+  /** Kết quả so với app. */
+  children?: ReactNode
+}) {
   return (
-    <span className="tc-slot" ref={wrap} onKeyDown={onKey} onPointerEnter={onEnter} onPointerLeave={onLeave}>
-      <button
-        ref={btn}
-        type="button"
-        className={picked ? 'tc-slotbtn is-picked' : shown ? 'tc-slotbtn' : 'tc-slotbtn is-blank'}
-        aria-haspopup="menu"
-        aria-expanded={Boolean(open)}
-        aria-label={shown ? undefined : 'Chỗ trống, chọn cách điền'}
-        onClick={() => {
-          window.clearTimeout(timer.current)
-          setOpen((o) => (o === 'pin' ? false : 'pin'))
-        }}
-      >
-        {shown ?? <span className="mt-blank" />}
-        <Icon name="down" />
-      </button>
-      {open && (
-        <span className="tc-slotmenu" role="menu" aria-label={seg.menu?.title ?? (seg.blank ? 'Cách điền' : 'Chữ thay được')}>
-          <small lang="vi" aria-hidden="true">
-            {seg.menu?.title ?? (seg.blank ? 'Chọn cách điền' : 'Đổi chữ cùng nghĩa')}
-          </small>
-          {seg.options!.map((o) => (
-            <button key={o} type="button" role="menuitemradio" aria-checked={o === shown} className="tc-slotopt" onClick={() => choose(o)}>
-              <Icon name="check" />
-              {o}
-            </button>
-          ))}
-          {picked && (
-            <button type="button" role="menuitem" className="tc-slotopt is-reset" lang="vi" onClick={() => choose(null)}>
-              <Icon name="undo" />
-              {seg.menu?.reset ?? (seg.blank ? 'Để trống lại' : 'Về chữ trong sách')}
-            </button>
-          )}
+    <div className="tc-typebox">
+      <label htmlFor="tc-type">Dạng đề</label>
+      <div className="tc-typerow">
+        <span className="tc-select">
+          <select id="tc-type" value={value} onChange={(e) => onChange(e.target.value)}>
+            <option value="">Chưa chọn</option>
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <Icon name="down" />
         </span>
-      )}
-    </span>
+        {canCompare && (
+          <button type="button" className="mt-btn" onClick={onCompare} disabled={compared}>
+            <Icon name="eye" />
+            So với app
+          </button>
+        )}
+      </div>
+      {children}
+    </div>
   )
 }
 
@@ -363,12 +426,32 @@ export function Field({
   ariaLabel?: string
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
+  const fit = () => {
     const el = ref.current
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${el.scrollHeight + 2}px`
-  }, [value, placeholder])
+  }
+  useLayoutEffect(fit, [value, placeholder])
+  // Kéo vách hoặc đổi cỡ cửa sổ làm chữ xuống dòng khác đi: tính lại chiều cao
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let width = el.clientWidth
+    let frame = 0
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === width) return
+      width = el.clientWidth
+      // Đổi chiều cao ngay trong lượt báo này thì trình duyệt báo lỗi lặp: để sang khung hình sau
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(fit)
+    })
+    ro.observe(el)
+    return () => {
+      cancelAnimationFrame(frame)
+      ro.disconnect()
+    }
+  }, [])
   return (
     <textarea
       ref={ref}
@@ -384,54 +467,17 @@ export function Field({
   )
 }
 
-export function Card({ no, title, hint, aside, locked, children }: { no: string; title: string; hint?: string; aside?: ReactNode; locked?: string; children: ReactNode }) {
+/** Số từ so với mức tối thiểu của đề. */
+export function WordBar({ words, min }: { words: number; min: number }) {
   return (
-    <section className={locked ? 'tc-card is-locked' : 'tc-card'}>
-      <header className="tc-card-head">
-        <span className="tc-cardno">{no}</span>
-        <div>
-          <h3>{title}</h3>
-          {hint && <p>{hint}</p>}
-        </div>
-        {aside}
-      </header>
-      {locked ? <p className="mt-empty">{locked}</p> : <div className="tc-card-body">{children}</div>}
-    </section>
-  )
-}
-
-export function Progress({ done, total }: { done: number; total: number }) {
-  return (
-    <span className={done === total ? 'tc-prog is-full' : 'tc-prog'} aria-label={`${done} trên ${total} mục`}>
-      <span className="tc-bar">
-        <i style={{ width: `${(done / total) * 100}%` }} />
+    <span className={words >= min ? 'tc-words is-full' : 'tc-words'} title={`Đề yêu cầu ít nhất ${min} từ`}>
+      <span className="tc-bar" aria-hidden="true">
+        <i style={{ width: `${Math.min(100, (words / min) * 100)}%` }} />
       </span>
       <b>
-        {done}/{total}
+        {words}/{min} từ
       </b>
     </span>
-  )
-}
-
-export function StepNav({ prev, next, note }: { prev?: { label: string; onClick: () => void }; next?: { label: string; onClick: () => void }; note?: string }) {
-  return (
-    <div className="tc-stepnav">
-      {note && <p className="mt-hint">{note}</p>}
-      <div className="mt-row">
-        {prev && (
-          <button type="button" className="mt-btn" onClick={prev.onClick}>
-            <Icon name="undo" />
-            {prev.label}
-          </button>
-        )}
-        {next && (
-          <button type="button" className="mt-btn is-primary" onClick={next.onClick}>
-            {next.label}
-            <Icon name="right" />
-          </button>
-        )}
-      </div>
-    </div>
   )
 }
 

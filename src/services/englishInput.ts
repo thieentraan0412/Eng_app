@@ -15,3 +15,14 @@ export function sanitizeEnglishInput(value: string): string {
     .replace(/\p{Diacritic}/gu, '')
     .replace(/[^\x20-\x7E\n]/g, '')
 }
+
+// Bản cho bài viết dài (Luyện Task 1, Task 2): chỉ đụng tới CHỮ CÁI. Chữ có dấu về chữ gốc, chữ không thuộc
+// bảng Latin thì bỏ; ký hiệu như £ € ° ’ “ – vẫn giữ vì bài tiếng Anh dùng tới.
+export function toEnglishLetters(value: string): string {
+  return value
+    .replace(/[đĐ]/g, (c) => (c === 'đ' ? 'd' : 'D'))
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .normalize('NFC')
+    .replace(/[^\x00-\x7F]/gu, (c) => (/\p{L}/u.test(c) ? '' : c))
+}

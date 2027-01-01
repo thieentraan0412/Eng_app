@@ -1,4 +1,4 @@
-// Câu hoàn chỉnh cho từng "Ý triển khai" của 12 hướng (Bước 2 · Luyện Task 2) — phần BỔ SUNG, không có trong
+// Câu hoàn chỉnh cho từng "Ý triển khai" của 12 hướng (nút Tài liệu · Luyện Task 2) — phần BỔ SUNG, không có trong
 // DATA/huong-dan-song-ngu.html. Câu viết trung tính về chủ đề ("this problem", "this policy", "this change"…)
 // nên ráp được vào mọi đề; chữ trong **…** là cụm của ý triển khai trong tài liệu.
 // Khóa: id hướng → câu tiếng Anh của ý, đúng chữ trong tài liệu (bỏ **). Tài liệu đổi chữ của một ý thì câu

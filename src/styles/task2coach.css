@@ -1,112 +1,31 @@
 /* ============================================================================
-   Trang LUYỆN TASK 2 — người học tự làm một đề theo từng bước
-     - Giữa (rộng): outline 13 câu của dạng đề đã chọn, là chỗ viết chính (tc-main).
-     - Phải (dính khi cuộn): thanh bước Bước 1 Nhận dạng đề → Bước 2 Phát triển ý và các
-       thẻ hỗ trợ tìm ý (tc-side > tc-work > tc-card); cùng một trạng thái nên outline
-       cập nhật ngay khi gõ ở cột phải.
+   Trang LUYỆN TASK 2 (và khung chung của LUYỆN TASK 1) — viết trọn một bài
+     - Trái (tc-left): đề bài (tc-brief); bấm nút Tài liệu thì khung tài liệu (tc-docs) mở ở
+       nửa dưới cột này, đề vẫn còn phía trên.
+     - Vách kéo (tc-split): đổi độ rộng hai cột, biến --tc-left.
+     - Phải (tc-paper): một trang giấy trắng để viết cả bài, chân trang chỉ có số từ và nút chép.
+       Không đặt câu khung, gợi ý hay gạch lỗi nào vào đây.
    Dùng chung token và thành phần mt-* của mindmap.css (trang mang cả hai class
    mt-page và tc-page). Tiền tố riêng: tc-
    ============================================================================ */
 
-/* ------------------------------------------------------------------ Thanh bước */
-.tc-steps {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 18px;
-  margin-bottom: 14px;
-}
-.tc-stepbtn {
-  position: relative;
-  display: flex;
+/* ------------------------------------------------------------------ Số từ / mức tối thiểu */
+.tc-words {
+  display: inline-flex;
   align-items: center;
   gap: 10px;
-  box-sizing: border-box;
-  min-width: 0;
-  padding: 10px 14px;
-  border: 1.5px solid var(--mt-rule);
-  border-radius: var(--mt-radius);
-  background: var(--mt-surface);
-  color: var(--mt-ink);
-  font-family: var(--mt-font-b);
-  text-align: left;
-  cursor: pointer;
-  box-shadow: var(--mt-shadow);
+  color: var(--mt-ink-soft);
 }
-.tc-stepbtn:hover {
-  border-color: var(--mt-ink-soft);
-}
-.tc-stepbtn.is-on {
-  border-color: var(--mt-ink);
-  box-shadow: 0 0 0 3px var(--mt-m-soft);
-}
-.tc-stepbtn:focus-visible {
-  outline: 2px solid var(--mt-m);
-  outline-offset: 2px;
-}
-.tc-stepno {
-  display: grid;
+.tc-words b {
   flex: 0 0 auto;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--mt-surface-2);
-  border: 2px solid var(--mt-ink-soft);
-  box-sizing: border-box;
-  font: 700 14px/1 var(--mt-font-m);
+  font: 600 12.5px/1 var(--mt-font-m);
+  font-variant-numeric: tabular-nums;
 }
-.tc-stepbtn.is-on .tc-stepno {
-  border-color: var(--mt-ink);
-  background: var(--mt-ink);
-  color: var(--mt-surface);
-}
-.tc-stepbtn.is-done .tc-stepno {
-  border-color: var(--mt-m-pill);
-  background: var(--mt-m-pill);
-  color: var(--mt-on-pill);
-}
-.tc-steptxt {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-width: 0;
-}
-.tc-steptxt small {
-  font: 600 11px/1.3 var(--mt-font-m);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--mt-muted);
-}
-.tc-steptxt b {
-  font: 800 16px/1.25 var(--mt-font-d);
-}
-/* Mũi tên giữa hai bước */
-.tc-steparrow {
-  position: absolute;
-  top: 50%;
-  right: -16px;
-  width: 14px;
-  border-top: 2px solid var(--mt-ink-soft);
-}
-.tc-steparrow::after {
-  content: '';
-  position: absolute;
-  top: -6px;
-  right: -2px;
-  border-left: 7px solid var(--mt-ink-soft);
-  border-top: 5px solid transparent;
-  border-bottom: 5px solid transparent;
-}
-
-/* Thanh tiến độ nhỏ */
-.tc-prog {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
+.tc-words.is-full {
+  color: var(--mt-g-ink);
 }
 .tc-bar {
-  width: 56px;
+  flex: 1 1 auto;
   height: 6px;
   overflow: hidden;
   border-radius: 999px;
@@ -119,15 +38,7 @@
   background: var(--mt-m);
   transition: width 0.25s;
 }
-.tc-prog b {
-  min-width: 34px;
-  font: 600 12px/1 var(--mt-font-m);
-  color: var(--mt-ink-soft);
-}
-.tc-prog.is-full b {
-  color: var(--mt-g-ink);
-}
-.tc-prog.is-full .tc-bar i {
+.tc-words.is-full .tc-bar i {
   background: var(--mt-g);
 }
 
@@ -137,82 +48,235 @@
 .page.mt-page.tc-editor {
   max-width: 1840px;
 }
-/* Cột phải co giãn theo màn (tối thiểu 420px) để tài liệu ý/câu mẫu dễ đọc */
-.tc-layout {
+/* ------------------------------------------------------------------ Đề | vách kéo | giấy viết */
+.tc-desk {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(420px, 1fr);
-  gap: 14px;
-  align-items: start;
+  grid-template-columns: minmax(300px, var(--tc-left, 40%)) 14px minmax(0, 1fr);
 }
-.tc-work {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+.tc-left {
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   min-width: 0;
-  scroll-margin-top: 12px;
 }
-
-/* Thẻ một mục trong bước */
-.tc-card {
-  background: var(--mt-surface);
+.tc-brief,
+.tc-docs,
+.tc-paper {
+  box-sizing: border-box;
+  min-width: 0;
   border: 1px solid var(--mt-rule);
   border-radius: var(--mt-radius);
+  background: var(--mt-surface);
   box-shadow: var(--mt-shadow);
 }
-.tc-card.is-locked {
-  border-style: dashed;
-  background: var(--mt-surface-2);
-  box-shadow: none;
-}
-.tc-card.is-locked > .mt-empty {
-  margin: 0 14px 14px;
-}
-.tc-card-head {
+.tc-brief {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px 14px 8px;
-}
-.tc-card-head > div {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-/* Nút bên phải tiêu đề (So với app) giữ một dòng, không bị gợi ý dài bóp lại */
-.tc-card-head > .mt-btn {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-.tc-card-head h3 {
-  font: 800 16px/1.3 var(--mt-font-d);
-}
-.tc-card-head p {
-  margin-top: 2px;
-  color: var(--mt-ink-soft);
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-.tc-cardno {
-  flex: 0 0 auto;
-  margin-top: 1px;
-  padding: 2px 7px 1px;
-  border-radius: 6px;
-  background: var(--mt-ink);
-  color: var(--mt-surface);
-  font: 700 12px/1.4 var(--mt-font-m);
-}
-.tc-card-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  flex-direction: column;
   gap: 12px;
-  padding: 0 14px 14px;
+  padding: 16px 18px 18px;
 }
-.tc-card-body > .mt-note,
-.tc-card-body > .mt-warn,
-.tc-card-body > .mt-hint {
-  margin-top: 0;
+.tc-brief h2,
+.tc-docs h2 {
+  font: 800 17px/1.3 var(--mt-font-d);
 }
 
-/* Nhóm nhãn + nội dung trong một thẻ */
+/* Dạng đề */
+.tc-typebox {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* tên dạng đề dài không được nới rộng thẻ */
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--mt-rule-soft);
+}
+.tc-typebox > label {
+  font: 700 13.5px/1.3 var(--mt-font-d);
+}
+.tc-typebox > .mt-note,
+.tc-typebox > .mt-warn {
+  margin-top: 4px;
+}
+.tc-typerow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tc-typerow .mt-btn {
+  flex: 0 0 auto;
+}
+.tc-select {
+  position: relative;
+  display: flex;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.tc-select select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0 34px 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--mt-rule);
+  border-radius: 8px;
+  appearance: none;
+  background: var(--mt-surface);
+  color: var(--mt-ink);
+  font: 14px/1.4 var(--mt-font-b);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.tc-select select:hover {
+  border-color: var(--mt-ink-soft);
+}
+.tc-select select:focus-visible {
+  outline: 2px solid var(--mt-m);
+  outline-offset: 1px;
+}
+.tc-select option {
+  background: var(--mt-surface);
+  color: var(--mt-ink);
+}
+.tc-select .ico {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+  color: var(--mt-muted);
+  pointer-events: none;
+}
+
+/* Tài liệu: chỉ có khi bấm nút */
+.tc-docs {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tc-docs > header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px 10px 18px;
+  border-bottom: 1px solid var(--mt-rule-soft);
+}
+.tc-docsbody {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-content: start;
+  min-height: 0;
+  padding: 14px 18px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tc-docsbody:focus-visible {
+  outline: 2px solid var(--mt-m);
+  outline-offset: -2px;
+}
+/* Nội dung nằm thẳng trong khung tài liệu, không thêm một lớp thẻ nữa */
+.tc-docsbody > .tc-guide {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+/* Vách kéo */
+.tc-split {
+  position: relative;
+  border-radius: 6px;
+  outline: 0;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.tc-split::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  width: 4px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--mt-rule);
+  translate: 0 -50%;
+  transition: background 0.15s, height 0.15s;
+}
+.tc-split:hover::before {
+  background: var(--mt-muted);
+}
+.tc-split:active::before,
+.tc-split:focus-visible::before {
+  height: 72px;
+  background: var(--mt-m);
+}
+
+/* Trang giấy */
+.tc-paper {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tc-paper:focus-within {
+  border-color: color-mix(in srgb, var(--mt-m) 45%, var(--mt-rule));
+}
+.mt-page .tc-sheet {
+  display: block;
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  /* dòng chữ rộng tối đa 860px, phần dư chia đều hai lề */
+  padding: 26px max(30px, calc((100% - 860px) / 2)) 40px;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  box-shadow: none;
+  resize: none;
+  background: transparent;
+  color: var(--mt-ink);
+  caret-color: var(--mt-m);
+  font: 17px/1.85 var(--mt-font-b);
+  overscroll-behavior: contain;
+}
+.tc-sheet::placeholder {
+  color: var(--mt-muted);
+}
+.tc-paper > .mt-warn {
+  flex: 0 0 auto;
+  margin: 0 12px 10px;
+}
+.tc-paper > .mt-warn > span {
+  flex: 1 1 auto;
+}
+.tc-paper > .mt-warn > .mt-mini {
+  flex: 0 0 auto;
+}
+.tc-paperfoot {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 18px;
+  border-top: 1px solid var(--mt-rule-soft);
+}
+.tc-paperfoot .tc-words {
+  flex-direction: row-reverse;
+  margin-right: auto;
+}
+.tc-paperfoot .tc-bar {
+  flex: 0 0 auto;
+  width: 88px;
+}
+.tc-paperfoot .mt-mini:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  scale: 1;
+}
+
+/* ------------------------------------------------------------------ Nội dung tài liệu */
+/* Nhóm nhãn + nội dung */
 .tc-field {
   display: grid;
   gap: 6px;
@@ -227,17 +291,8 @@
 .tc-flabel b {
   font: 700 13.5px/1.3 var(--mt-font-d);
 }
-.tc-flabel small {
-  color: var(--mt-muted);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-.tc-flabel small i {
-  font-style: normal;
-  color: var(--mt-ink-soft);
-}
-.tc-input,
-.tc-oinput {
+/* Ô chữ của đề */
+.tc-input {
   box-sizing: border-box;
   width: 100%;
   min-height: 38px;
@@ -248,152 +303,17 @@
   border-radius: 8px;
   background: var(--mt-surface-2);
   color: var(--mt-ink);
-  font: 14.5px/1.55 var(--mt-font-b);
+  font: 15px/1.6 var(--mt-font-b);
 }
-.tc-input::placeholder,
-.tc-oinput::placeholder {
+.tc-input::placeholder {
   color: var(--mt-muted);
 }
-.tc-input:focus-visible,
-.tc-oinput:focus-visible {
+.tc-input:focus-visible {
   outline: 2px solid var(--mt-m);
   outline-offset: 1px;
   background: var(--mt-surface);
 }
-/* Chọn dạng đề */
-.tc-types {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 8px;
-}
-.tc-type {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  padding: 9px 11px;
-  border: 1.5px solid var(--mt-rule);
-  border-radius: 10px;
-  background: var(--mt-surface-2);
-  color: var(--mt-ink);
-  font-family: var(--mt-font-b);
-  text-align: left;
-  cursor: pointer;
-}
-.tc-type:hover {
-  border-color: var(--mt-ink-soft);
-}
-.tc-type:focus-visible {
-  outline: 2px solid var(--mt-m);
-  outline-offset: 2px;
-}
-.tc-type.is-on {
-  border-color: var(--mt-m);
-  background: var(--mt-m-soft);
-}
-.tc-type.is-app {
-  border-style: dashed;
-  border-color: var(--mt-o);
-}
-.tc-type.is-on.is-app {
-  border-style: solid;
-  border-color: var(--mt-m);
-}
-.tc-type .mt-tag {
-  position: absolute;
-  top: -9px;
-  right: 10px;
-  font-size: 10px;
-}
-.tc-radio {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  box-sizing: border-box;
-  width: 20px;
-  height: 20px;
-  margin-top: 1px;
-  border: 2px solid var(--mt-ink-soft);
-  border-radius: 50%;
-  background: var(--mt-surface);
-}
-.tc-type.is-on .tc-radio {
-  border-color: var(--mt-m-pill);
-  background: var(--mt-m-pill);
-  color: var(--mt-on-pill);
-}
-.mt-page .tc-radio .ico {
-  width: 12px;
-  height: 12px;
-  stroke-width: 3;
-}
-.tc-type-txt {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.tc-type-txt b {
-  font: 700 14px/1.3 var(--mt-font-d);
-}
-.tc-type-txt small {
-  color: var(--mt-muted);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.tc-type-txt .tc-outline-name {
-  margin-top: 2px;
-  color: var(--mt-m-ink);
-  font-weight: 600;
-}
-
-/* Chủ thể / khía cạnh */
-.mt-chip.tc-pick {
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 13px;
-}
-.mt-chip.tc-pick.is-on {
-  border-color: var(--mt-m-pill);
-  background: var(--mt-m-pill);
-  color: var(--mt-on-pill);
-}
-
-/* Khối mở thêm (bản dịch đoạn mẫu) */
-.tc-more {
-  border: 1px solid var(--mt-rule-soft);
-  border-radius: 8px;
-  background: var(--mt-surface);
-}
-.tc-more > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
-  font: 600 13px/1.3 var(--mt-font-b);
-  color: var(--mt-ink-soft);
-  list-style: none;
-  cursor: pointer;
-}
-.tc-more > summary::-webkit-details-marker {
-  display: none;
-}
-.tc-more > summary .ico {
-  transition: rotate 0.15s;
-}
-.tc-more[open] > summary .ico {
-  rotate: 90deg;
-}
-.tc-more > summary:focus-visible {
-  outline: 2px solid var(--mt-m);
-  outline-offset: -2px;
-}
-.tc-more > :not(summary) {
-  margin: 0 10px 10px;
-}
-
-/* Bước 2 · 12 hướng phát triển ý: chủ thể màu xanh dương, khía cạnh màu xanh lá */
+/* 12 hướng phát triển ý: chủ thể màu xanh dương, khía cạnh màu xanh lá */
 .tc-guide {
   display: grid;
   gap: 10px;
@@ -444,40 +364,13 @@
   font-size: 12.5px;
   font-weight: 500;
 }
-.tc-gtabs {
+.mt-seg.tc-gtabs {
   justify-self: start;
+  border-radius: 18px; /* cột hẹp, tab xuống hai hàng vẫn gọn */
 }
 .mt-seg.tc-gtabs button {
   padding: 5px 10px;
   font-size: 12.5px;
-}
-/* WHO … WHICH: 6 nút đều nhau */
-.tc-gw {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 3px;
-}
-.tc-gw button {
-  padding: 5px 0;
-  border: 1px solid var(--mt-rule);
-  border-radius: 6px;
-  background: var(--mt-surface);
-  color: var(--mt-ink-soft);
-  font: 600 11.5px/1.2 var(--mt-font-m);
-  cursor: pointer;
-}
-.tc-gw button:hover:not([aria-pressed='true']) {
-  border-color: var(--tn);
-  color: var(--mt-ink);
-}
-.tc-gw button[aria-pressed='true'] {
-  border-color: var(--tn-pill);
-  background: var(--tn-pill);
-  color: var(--mt-on-pill);
-}
-.tc-gw button:focus-visible {
-  outline: 2px solid var(--mt-m);
-  outline-offset: 1px;
 }
 .tc-gsum {
   display: grid;
@@ -598,14 +491,6 @@
   padding-top: 10px;
   border-top: 1px dashed var(--mt-rule);
 }
-.tc-gblock .tc-more {
-  margin-top: 4px;
-}
-.tc-gblock .tc-more p {
-  color: var(--mt-ink-soft);
-  font-size: 13.5px;
-}
-
 /* ------------------------------------------------------------------ Bảng chép từ tài liệu (Task 1, Task 2) */
 .tc-tablewrap {
   overflow-x: auto;
@@ -658,8 +543,8 @@
   font-size: 12.5px;
 }
 
-/* ------------------------------------------------------------------ Bước 2 Task 2: 12 hướng phát triển ý */
-/* 12 ô hướng: số, tên, tên tiếng Anh, câu hỏi chính. Bấm để mở nội dung bên dưới. */
+/* ------------------------------------------------------------------ Task 2: 12 hướng phát triển ý */
+/* 12 ô hướng: số, tên, tên tiếng Anh, câu hỏi chính. Bấm để xem nội dung của hướng đó. */
 .tc-dirs {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
@@ -686,11 +571,6 @@
   outline: 2px solid var(--tn);
   outline-offset: 1px;
 }
-.tc-dir.is-on {
-  border-color: var(--tn-pill);
-  background: var(--tn-soft);
-  box-shadow: inset 0 0 0 1px var(--tn-pill);
-}
 .tc-dir .tc-gno {
   width: 26px;
   height: 26px;
@@ -716,9 +596,6 @@
 }
 
 /* Nội dung một hướng */
-.tc-dirwrap {
-  scroll-margin-top: 8px;
-}
 .tc-guide .tc-ghead > .mt-mini {
   flex: 0 0 auto;
 }
@@ -773,366 +650,9 @@
   letter-spacing: 0.04em;
 }
 
-.tc-stepnav {
-  display: grid;
-  gap: 8px;
-  justify-items: end;
-  padding-top: 4px;
-}
-.tc-stepnav .mt-hint {
-  justify-self: stretch;
-  margin: 0;
-}
-
-/* ------------------------------------------------------------------ Outline bên phải */
-.tc-outline {
-  display: grid;
-  gap: 10px;
-  align-content: start;
-}
-.tc-ohead {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 10px;
-}
-.tc-ohead h2 {
-  margin-top: 4px;
-  font: 800 20px/1.2 var(--mt-font-d);
-}
-.tc-outline > .mt-hint {
-  margin: 0;
-}
-.tc-opart {
-  display: grid;
-  gap: 6px;
-  padding: 8px 10px 10px 12px;
-  border: 1px solid var(--mt-rule-soft);
-  border-left: 4px solid var(--tn);
-  border-radius: 8px;
-  background: var(--mt-surface);
-}
-.tc-opart > header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.tc-opart > header b {
-  font: 800 14px/1.3 var(--mt-font-d);
-  color: var(--tn-ink);
-}
-.tc-opart > header small {
-  flex: 0 0 auto;
-  font: 600 11px/1.3 var(--mt-font-m);
-  color: var(--mt-muted);
-}
-.tc-oline {
-  display: grid;
-  gap: 2px;
-}
-/* Ô viết của outline: không viền, chỉ một nền nhạt; gõ vào thì nhuộm màu của phần */
-.tc-oinput {
-  min-height: 32px;
-  padding: 5px 8px;
-  border: 0;
-  background: var(--mt-surface-2);
-  font-size: 13.5px;
-  line-height: 1.5;
-  transition: background-color 0.15s, box-shadow 0.15s;
-}
-.tc-oinput::placeholder {
-  font-size: 12.5px;
-  opacity: 0.85;
-}
-.tc-oinput:focus-visible {
-  outline: 0;
-  background: var(--tn-soft);
-  box-shadow: inset 3px 0 0 var(--tn);
-}
-/* Một câu của outline: số + vai trò + câu mẫu trong sách + ô viết */
-.tc-oline + .tc-oline {
-  padding-top: 6px;
-  border-top: 1px dashed var(--mt-rule-soft);
-}
-.tc-oline-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.tc-oline-head .mt-n {
-  width: 22px;
-  height: 22px;
-  border-width: 2px;
-  font-size: 11px;
-}
-.tc-oline.is-empty .tc-oline-head .mt-n {
-  border-style: dashed;
-}
-.tc-orole {
-  flex: 1 1 auto;
-  font: 600 11.5px/1.4 var(--mt-font-m);
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: var(--mt-ink-soft);
-}
-.tc-oline-head .mt-mini {
-  padding: 2px 7px;
-  font-size: 11.5px;
-}
-.tc-oline .mt-sentence.tc-otpl {
-  font-size: 13.5px;
-  line-height: 1.65;
-}
-.tc-oline .mt-handnote {
-  margin-top: 0;
-  font-size: 13px;
-}
-.tc-opatterns .mt-chip {
-  padding: 3px 8px;
-  font-size: 12.5px;
-}
-.tc-outline .mt-actions {
-  margin-top: 4px;
-}
-
-/* ------------------------------------------------------------------ Outline ở giữa: to hơn để viết */
-.tc-main {
-  min-width: 0;
-}
-.tc-main .tc-ohead h2 {
-  font-size: 24px;
-}
-.tc-main > .mt-hint {
-  font-size: 13.5px;
-}
-.tc-main .tc-opart {
-  gap: 8px;
-  padding: 12px 16px 14px 18px;
-}
-.tc-main .tc-opart > header b {
-  font-size: 16px;
-}
-.tc-main .tc-oline + .tc-oline {
-  padding-top: 10px;
-}
-.tc-main .tc-oline-head .mt-n {
-  width: 26px;
-  height: 26px;
-  font-size: 12px;
-}
-.tc-main .tc-orole {
-  font-size: 12.5px;
-}
-.tc-main .tc-oline .mt-sentence.tc-otpl {
-  font-size: 15px;
-  line-height: 1.7;
-}
-.tc-main .tc-opatterns .mt-chip {
-  padding: 4px 10px;
-  font-size: 13.5px;
-}
-.tc-main .tc-oinput {
-  min-height: 40px;
-  padding: 8px 12px;
-  font-size: 15.5px;
-  line-height: 1.6;
-}
-.tc-main .tc-oinput::placeholder {
-  font-size: 13px;
-}
-
-/* Chỗ chọn được trong câu mẫu: chỗ trống "……" hoặc chữ đổi được, bấm mở danh sách cách điền */
-.tc-slot {
-  position: relative;
-  display: inline-block;
-}
-.tc-slotbtn {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 2px;
-  margin: 0 1px;
-  padding: 0 3px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-decoration: underline dashed 1px;
-  text-underline-offset: 4px;
-  cursor: pointer;
-  transition: background-color 0.15s;
-}
-.tc-slotbtn:hover,
-.tc-slotbtn[aria-expanded='true'] {
-  background: color-mix(in srgb, var(--tn) 16%, transparent);
-}
-.tc-slotbtn:focus-visible {
-  outline: 2px solid var(--tn);
-  outline-offset: 1px;
-}
-.tc-slotbtn.is-picked {
-  font-weight: 700;
-  text-decoration: underline solid 2px;
-}
-.tc-slotbtn.is-blank {
-  text-decoration: none;
-}
-.tc-slotbtn .mt-blank {
-  margin: 0;
-}
-.mt-page .tc-slotbtn .ico {
-  width: 12px;
-  height: 12px;
-  align-self: center;
-  stroke-width: 2.2;
-  opacity: 0.75;
-}
-.tc-slotmenu {
-  position: absolute;
-  z-index: 40;
-  top: calc(100% + 4px);
-  left: 0;
-  display: grid;
-  width: max-content;
-  min-width: 190px;
-  max-width: min(300px, calc(100vw - 32px));
-  padding: 4px;
-  border: 1px solid var(--mt-rule);
-  border-radius: 8px;
-  background: var(--mt-surface);
-  box-shadow: 0 10px 28px rgba(17, 20, 24, 0.16);
-  color: var(--mt-ink);
-  font: 500 14px/1.4 var(--mt-font-b);
-  text-align: left;
-}
-/* Cầu nối vô hình qua khe 4px để rê chuột từ chữ xuống danh sách không bị đóng */
-.tc-slotmenu::before {
-  content: '';
-  position: absolute;
-  top: -6px;
-  right: 0;
-  left: 0;
-  height: 6px;
-}
-.tc-slotmenu > small {
-  padding: 4px 8px 3px;
-  color: var(--mt-muted);
-  font: 600 11px/1.3 var(--mt-font-m);
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-.tc-slotopt {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.tc-slotopt:hover,
-.tc-slotopt:focus-visible {
-  outline: 0;
-  background: var(--tn-soft);
-  color: var(--tn-ink);
-}
-.tc-slotopt[aria-checked='true'] {
-  font-weight: 700;
-  color: var(--tn-ink);
-}
-.mt-page .tc-slotopt .ico {
-  width: 14px;
-  height: 14px;
-  stroke-width: 2.2;
-}
-.tc-slotopt[aria-checked='false'] .ico {
-  visibility: hidden;
-}
-.tc-slotopt.is-reset {
-  margin-top: 2px;
-  border-top: 1px solid var(--mt-rule-soft);
-  border-radius: 0 0 6px 6px;
-  color: var(--mt-muted);
-  font-size: 13px;
-}
-
-/* ------------------------------------------------------------------ Cột phải: các bước hỗ trợ */
-.tc-side {
-  display: grid;
-  gap: 12px;
-  align-content: start;
-  padding: 12px 12px 14px;
-}
-.tc-side .tc-steps {
-  gap: 12px;
-  margin-bottom: 0;
-}
-.tc-side .tc-stepbtn {
-  gap: 8px;
-  padding: 8px 10px;
-  box-shadow: none;
-}
-.tc-side .tc-stepno {
-  width: 26px;
-  height: 26px;
-  font-size: 13px;
-}
-.tc-side .tc-steptxt b {
-  font-size: 14px;
-}
-.tc-side .tc-steptxt small {
-  font-size: 10px;
-}
-.tc-side .tc-bar {
-  width: 32px;
-}
-.tc-side .tc-prog b {
-  min-width: 0;
-  font-size: 11px;
-}
-.tc-side .tc-steptxt b {
-  font-size: 13px;
-}
-.tc-side .tc-steparrow {
-  right: -12px;
-  width: 10px;
-}
-.tc-side .tc-card {
-  box-shadow: none;
-}
-.tc-side .tc-card-head {
-  padding: 10px 12px 6px;
-}
-.tc-side .tc-card-head h3 {
-  font-size: 15px;
-}
-.tc-side .tc-card-head p {
-  font-size: 13px;
-}
-.tc-side .tc-card-body {
-  gap: 10px;
-  padding: 0 12px 12px;
-}
-.tc-side .tc-types {
-  grid-template-columns: 1fr;
-  gap: 6px;
-}
-.tc-side .tc-type {
-  padding: 8px 10px;
-}
-.tc-side .tc-input {
-  font-size: 14px;
-}
-
 /* ------------------------------------------------------------------ Danh sách bài
-   Lưới thẻ. Điểm nhấn duy nhất là dải 13 ô ở mỗi thẻ: chia 2 | 5 | 5 | 1 như 4 khối
-   Mở – Thân 1 – Thân 2 – Kết của outline, mỗi ô mang màu vế của khối đó (nhạt = chưa
-   viết, đậm = đã viết). Mép trên thẻ và hai chấm cạnh tên dạng đề là hai màu vế. */
+   Lưới thẻ. Mép trên thẻ và hai chấm cạnh tên dạng đề là hai màu thân bài của dạng đó;
+   thanh dưới đề là số từ đã viết so với mức tối thiểu. */
 .tc-lib {
   max-width: 1180px;
 }
@@ -1358,45 +878,6 @@
   outline-offset: 0;
 }
 
-/* Dải 13 ô */
-.tc-strip-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.tc-strip {
-  display: flex;
-  flex: 1 1 auto;
-  gap: 2px;
-}
-.tc-strip i {
-  flex: 1 1 0;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--tn-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tn) 28%, transparent);
-}
-.tc-strip i.is-on {
-  background: var(--tn);
-  box-shadow: none;
-}
-.tc-strip i.is-gap {
-  margin-left: 5px;
-}
-.tc-strip .t-x {
-  --tn: var(--mt-muted);
-  --tn-soft: var(--mt-surface-2);
-}
-.tc-ecount {
-  min-width: 40px;
-  color: var(--mt-ink-soft);
-  font: 600 12.5px/1 var(--mt-font-m);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.tc-ecount.is-full {
-  color: var(--mt-g-ink);
-}
 .tc-efoot {
   display: flex;
   align-items: center;
@@ -1533,6 +1014,14 @@
   gap: 6px 12px;
   margin-bottom: 10px;
 }
+.tc-topend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 14px;
+  min-width: 0;
+}
 .tc-top .mt-link:disabled {
   opacity: 0.55;
   cursor: wait;
@@ -1561,71 +1050,79 @@
   background: var(--mt-o);
 }
 
-/* ------------------------------------------------------------------ Hai cột cuộn riêng */
-/* Màn rộng: trang soạn bài vừa khít khung, không cuộn cả khối. Mỗi cột tự cuộn,
-   overscroll-behavior chặn cuộn lan sang khung ngoài khi chạm đầu/cuối cột, nên
-   lăn chuột ở cột này không kéo theo cột kia. Màn hẹp (1 cột) giữ cuộn cả trang. */
-@media (min-width: 1181px) {
+/* ------------------------------------------------------------------ Vừa khít màn hình */
+/* Màn rộng: trang làm bài cao đúng bằng khung, không cuộn cả trang. Đề, tài liệu và giấy viết
+   tự cuộn riêng; overscroll-behavior chặn cuộn lan ra ngoài khi chạm đầu / cuối. */
+@media (min-width: 961px) {
   .page.tc-editor {
     display: flex;
     flex-direction: column;
     height: 100%;
   }
-  .tc-editor .tc-layout {
+  .tc-desk {
     flex: 1 1 auto;
-    min-height: 0;
     grid-template-rows: minmax(0, 1fr);
-    align-items: stretch;
+    min-height: 0;
   }
-  .tc-editor .tc-main,
-  .tc-editor .tc-side {
+  .tc-left {
+    min-height: 0;
+  }
+  .tc-brief {
+    flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  .tc-editor .tc-main {
-    padding-right: 6px; /* chừa chỗ cho thanh cuộn khỏi sát nội dung */
+  .tc-left.has-docs .tc-brief {
+    flex: 0 1 auto;
+    max-height: 46%;
   }
-  .tc-editor .tc-side {
-    position: static;
-    max-height: none;
+  .tc-docs {
+    flex: 1 1 0;
+    min-height: 0;
   }
 }
 
-/* ------------------------------------------------------------------ Màn hẹp */
-@media (max-width: 1180px) {
-  .tc-layout {
-    grid-template-columns: 1fr;
+/* ------------------------------------------------------------------ Màn hẹp: đề trên, giấy dưới, cuộn cả trang */
+@media (max-width: 960px) {
+  .tc-desk {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
   }
-  .tc-side {
-    position: static;
-    max-height: none;
+  .tc-split {
+    display: none;
+  }
+  .tc-docs {
+    max-height: 70vh;
+  }
+  .mt-page .tc-sheet {
+    field-sizing: content; /* giấy dài theo bài; trình duyệt chưa hỗ trợ thì cuộn trong khung */
+    min-height: 62vh;
+    padding: 18px 16px 28px;
   }
 }
 @media (max-width: 720px) {
-  .tc-steps {
-    gap: 10px;
+  .tc-brief {
+    padding: 14px;
   }
-  .tc-stepbtn {
-    flex-wrap: wrap;
-    padding: 8px 10px;
+  .tc-docsbody {
+    padding: 12px 14px 14px;
   }
-  .tc-steptxt b {
-    font-size: 14px;
+  .tc-paperfoot {
+    padding: 8px 10px 8px 14px;
   }
-  .tc-steparrow {
-    display: none;
+  .tc-paperfoot .tc-words {
+    flex: 1 1 100%;
   }
-  .tc-bar {
-    width: 40px;
+  .tc-paperfoot .mt-mini,
+  .tc-docs .mt-mini {
+    min-height: 40px;
   }
-  .tc-card-head,
-  .tc-card-body {
-    padding-left: 12px;
-    padding-right: 12px;
+  .tc-select select {
+    height: 42px;
   }
-  .tc-card-head {
-    flex-wrap: wrap;
+  .tc-select .ico {
+    top: 13px;
   }
   .tc-search {
     flex-basis: 100%;
@@ -1649,9 +1146,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tc-oinput,
   .tc-bar i,
-  .tc-more > summary .ico,
+  .tc-split::before,
   .tc-ecard,
   .tc-newcard button {
     transition: none;
