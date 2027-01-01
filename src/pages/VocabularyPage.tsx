@@ -23,12 +23,18 @@ import {
   shortPos,
   type Enrichment,
 } from '../services/enrich'
+import { posLabelVi } from '../services/dictionaryDetails'
+import { cleanPosLine, isPosLine, isTaggable, posLine, readPosLine, shownPos, tagPhrase } from '../services/phrasePos'
+import { usePhraseParts } from '../services/usePhraseParts'
 
 // Bộ "Từ đã lưu khi đọc" do AppLayout tạo — hiện icon bóng đèn thay chữ cái đầu
 const SAVED_DECK_NAME = 'Từ đã lưu khi đọc'
 
 // Thẻ có từ hai chữ trở lên tính là cụm từ
 const isPhrase = (c: Card) => c.word.trim().includes(' ')
+
+// Nhãn chung của thẻ. Cụm từ ghi theo từng từ ("adj + n") thì hiện ở hàng Từ loại
+const ownPos = (c: Card) => (isPosLine(c.pos) ? '' : (c.pos ?? ''))
 
 // Tách nghĩa tiếng Việt (dạng "a, b; c") thành từng lựa chọn riêng
 function splitVi(vi: string): string[] {
@@ -477,6 +483,27 @@ function MultiField(props: MultiFieldProps) {
   )
 }
 
+// ---------- Hàng "Từ loại" của một cụm: từng từ là n, v, adj… ----------
+// Thẻ lưu từ trước chưa có nhãn thì phân tích ngay lúc hiện
+function PhrasePosRow({ card }: { card: Card }) {
+  const saved = readPosLine(card.word, card.pos)
+  const tagged = usePhraseParts(!saved && isTaggable(card.word) ? card.word : null)
+  const parts = saved ?? tagged
+  if (!parts?.length) return null
+  return (
+    <div className="vocab-meta-row">
+      <span className="vocab-meta-key">Từ loại</span>
+      <span className="vocab-meta-vals">
+        {parts.map((p, i) => (
+          <span className="vocab-tok" key={i} title={posLabelVi(p.pos)}>
+            {p.word} {shownPos(p) && <i>{shownPos(p)}</i>}
+          </span>
+        ))}
+      </span>
+    </div>
+  )
+}
+
 // ---------- Sửa thẻ từ: MODAL nổi giữa màn hình, nhãn rõ từng ô ----------
 function CardEditor({
   card,
@@ -499,9 +526,29 @@ function CardEditor({
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
+  // Cụm từ: điền sẵn từ loại của từng từ, sửa cụm thì tính lại. Nhãn đã lưu thì giữ nguyên
+  const phrase = isTaggable(word)
+  useEffect(() => {
+    const fill = (next: string) => setPos((cur) => (cur && !isPosLine(cur) ? cur : next))
+    if (word === card.word && card.pos) {
+      fill(card.pos)
+      return
+    }
+    let cancelled = false
+    void tagPhrase(word).then((parts) => !cancelled && fill(posLine(parts)))
+    return () => {
+      cancelled = true
+    }
+  }, [word, card.word, card.pos])
+
   const save = async () => {
     const w = word.trim()
     if (!w) return
+    const cleanPos = cleanPosLine(w, pos)
+    if (cleanPos === null) {
+      setErr(`Ô Từ loại phải có đủ ${w.split(/\s+/).length} nhãn, mỗi từ một nhãn theo thứ tự.`)
+      return
+    }
     setSaving(true)
     setErr(null)
     // Nhiều giá trị mỗi ô = mỗi dòng một mục; bỏ dòng trống
@@ -515,7 +562,7 @@ function CardEditor({
       const updated = await CloudApi.updateCard(card.id, {
         word: w,
         meaning: meaning.trim() || undefined,
-        pos: pos.trim() || undefined,
+        pos: cleanPos || undefined,
         // Giữ quy ước sẵn có: trống -> ',' (đánh dấu "không có")
         collocation: norm(colloc) || ',',
         pattern: norm(pattern) || ',',
@@ -533,6 +580,19 @@ function CardEditor({
       setSaving(false)
     }
   }
+
+  const posField = (
+    <label className={phrase ? 'm-field' : 'm-field m-pos'}>
+      <span className="m-label">
+        Từ loại {phrase && <small>· mỗi từ một nhãn, theo thứ tự</small>}
+      </span>
+      <input
+        value={pos}
+        onChange={(e) => setPos(e.target.value)}
+        placeholder={phrase ? 'adj + n' : 'n / v / adj…'}
+      />
+    </label>
+  )
 
   // Esc để đóng modal
   useEffect(() => {
@@ -571,15 +631,9 @@ function CardEditor({
               </span>
               <input autoFocus value={word} onChange={(e) => setWord(e.target.value)} />
             </label>
-            <label className="m-field m-pos">
-              <span className="m-label">Từ loại</span>
-              <input
-                value={pos}
-                onChange={(e) => setPos(e.target.value)}
-                placeholder="n / v / adj…"
-              />
-            </label>
+            {!phrase && posField}
           </div>
+          {phrase && posField}
 
           <label className="m-field">
             <span className="m-label">Nghĩa tiếng Việt</span>
@@ -870,14 +924,15 @@ function DeckDetail({
       }
       const meaning = meaningList.join('; ')
       // Từ loại: đã có -> giữ; trống -> tối ưu từ gợi ý
-      let pos = form.pos
+      // Cụm từ: ghi từ loại của từng từ ("adj + n")
+      let pos = posLine(await tagPhrase(w)) || form.pos
       if (!pos) {
         const off = translate(lw).pos
         pos = data.pos[0] ?? (off ? shortPos(off) : '')
       }
-      // Ô trống -> tự điền giá trị TỐI ƯU NHẤT (đứng đầu danh sách gợi ý)
-      const finalCols = cols.length ? cols : data.collocations.slice(0, 1)
-      const finalPats = pats.length ? pats : data.patterns.slice(0, 1)
+      // Ô trống -> lấy hết gợi ý, giống khi lưu từ thẻ dịch
+      const finalCols = cols.length ? cols : data.collocations
+      const finalPats = pats.length ? pats : data.patterns
       // Ví dụ: đã chọn -> giữ; trống -> tự lấy tối đa 3 câu
       // (ưu tiên câu ĐÚNG TỪ LOẠI, rồi câu gợi ý động, rồi ví dụ từ điển chung)
       const finalExs = exs.length
@@ -930,9 +985,9 @@ function DeckDetail({
 
   // Nhóm từ loại cho chipset — dựa trên card.pos ('n' / 'v' / 'adj'…)
   const POS_GROUPS: { key: string; label: string; match: (c: Card) => boolean }[] = [
-    { key: 'n', label: 'Danh từ', match: (c) => (c.pos ?? '').startsWith('n') },
-    { key: 'v', label: 'Động từ', match: (c) => (c.pos ?? '').startsWith('v') },
-    { key: 'adj', label: 'Tính từ', match: (c) => (c.pos ?? '').startsWith('adj') },
+    { key: 'n', label: 'Danh từ', match: (c) => ownPos(c).startsWith('n') },
+    { key: 'v', label: 'Động từ', match: (c) => ownPos(c).startsWith('v') },
+    { key: 'adj', label: 'Tính từ', match: (c) => ownPos(c).startsWith('adj') },
     { key: 'phrase', label: 'Cụm từ', match: isPhrase },
   ]
 
@@ -1229,7 +1284,7 @@ function DeckDetail({
               <Icon name="plus" /> {saving ? 'Đang lưu…' : 'Thêm thẻ'}
             </button>
             <span className="vocab-add-hint">
-              Ô để trống sẽ được tự điền từ gợi ý khi lưu
+              Ô để trống sẽ được tự điền từ gợi ý khi lưu, riêng collocation và pattern thì lấy hết
             </span>
           </div>
         </div>
@@ -1297,7 +1352,7 @@ function DeckDetail({
               >
                 <div className="vocab-word-head">
                   <span className="vocab-word-en">{card.word}</span>
-                  {card.pos && <span className="vocab-pos">{card.pos}</span>}
+                  {ownPos(card) && <span className="vocab-pos">{ownPos(card)}</span>}
                   <span className="vocab-word-tools">
                     <button
                       className="vocab-ibtn"
@@ -1324,6 +1379,8 @@ function DeckDetail({
                 </div>
 
                 {card.meaning && <p className="vocab-word-vi">{card.meaning}</p>}
+
+                <PhrasePosRow card={card} />
 
                 {syns.length > 0 && (
                   <div className="vocab-meta-row">

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,6 +26,8 @@ import { lookupWordDetails, posLabelVi, type DictionaryPosGroup } from '../servi
 import { lookupPhrases, patternsFor, type Pattern } from '../services/enrich'
 import { foldQuery } from '../services/docSearch'
 import { sortPos, splitPos, useMeaningPos, withPos } from '../services/meaningPos'
+import { isTaggable, shownPos } from '../services/phrasePos'
+import { usePhraseParts } from '../services/usePhraseParts'
 import { quickDecks, rememberDeck } from '../services/recentDecks'
 import { lookupSynonyms, synonymLines, type Synonym, type SynonymGroup } from '../services/synonyms'
 import { speak, stopSpeaking, ttsSupported } from '../services/tts'
@@ -36,9 +39,10 @@ import '../styles/desktoptranslate.css'
 // Popup dịch khi bôi chữ ở BẤT KỲ app nào (cửa sổ riêng, trong suốt).
 //   Biểu tượng: bôi chữ xong main chỉ hiện nút nhỏ cạnh con trỏ. Rê chuột vào
 //     là tải trước bản dịch; giữ 250ms hoặc bấm thì xin main mở thẻ.
-//   Thẻ nhiều nguồn, đều tra online: mỗi nguồn một khối gập/mở được, trạng thái riêng.
+//   Thẻ nhiều nguồn: mỗi nguồn một khối gập/mở được, trạng thái riêng. Đều tra online,
+//   riêng Từ loại từng từ phân tích ngay trong máy.
 //     Từ đơn: Google Dịch · Đồng nghĩa · Collocation · Pattern
-//     Câu/cụm: Google Dịch
+//     Cụm: Google Dịch · Từ loại từng từ (lưu kèm vào thẻ) · Câu: Google Dịch
 //   Bấm một hay nhiều nghĩa để đổ vào ô "Nghĩa lưu" (kèm từ loại: "(v) áp đặt, bắt buộc"),
 //   bấm lại thì bỏ; câu dài chỉ chọn một bản dịch. Rồi Lưu vào bộ từ. Từ đồng nghĩa,
 //   collocation, pattern nào được chọn thì lưu chung trong thẻ của từ đó.
@@ -49,10 +53,11 @@ const HOVER_OPEN_MS = 250
 const SECTIONS_KEY = 'desktop_translate_sections' // khối nào đang gập (nhớ giữa các lần)
 
 type Status = 'loading' | 'ok' | 'empty' | 'error' | 'nomeaning'
-type SourceId = 'google' | 'syn' | 'col' | 'pat'
+type SourceId = 'google' | 'parts' | 'syn' | 'col' | 'pat'
 
 const SOURCE_META: Record<SourceId, { mark: string; name: string; tag: string }> = {
   google: { mark: 'G', name: 'Google Dịch', tag: 'online' },
+  parts: { mark: 'T', name: 'Từ loại từng từ', tag: 'trong máy' },
   syn: { mark: '≈', name: 'Đồng nghĩa', tag: 'online' },
   col: { mark: 'C', name: 'Collocation', tag: 'online' },
   pat: { mark: 'P', name: 'Pattern', tag: 'online' },
@@ -95,17 +100,28 @@ function useSources(text: string, active: boolean) {
   const query = kind === 'word' ? bareWord(text) : text.trim() // chữ gửi đi dịch
   const words = useMemo(() => text.trim().split(/\s+/).filter(Boolean), [text])
   const [attempt, setAttempt] = useState(0) // bấm "Thử lại" -> tải lại các nguồn online
-  const [google, setGoogle] = useState<Translation>(LOADING)
-  const [senses, setSenses] = useState<PosSenses[] | null>(null)
-  const [details, setDetails] = useState<{ groups: DictionaryPosGroup[]; phonetic?: string } | null>(
-    null,
-  )
-  const [synonyms, setSynonyms] = useState<SynonymGroup[] | null>() // undefined = đang tra, null = lỗi mạng
-  const [phrases, setPhrases] = useState<{ col: Pattern[]; pat: Pattern[] } | null>() // như synonyms
+  // Kết quả đang giữ là của chữ nào. Vừa sửa chữ xong, state còn là của chữ cũ cho tới khi
+  // effect chạy: coi như đang tải, nếu không bấm Lưu ngay là từ mới dính nghĩa của từ cũ.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null)
+  const [googleRaw, setGoogle] = useState<Translation>(LOADING)
+  const [sensesRaw, setSenses] = useState<PosSenses[] | null>(null)
+  const [detailsRaw, setDetails] = useState<{
+    groups: DictionaryPosGroup[]
+    phonetic?: string
+  } | null>(null)
+  const [synonymsRaw, setSynonyms] = useState<SynonymGroup[] | null>() // undefined = đang tra, null = lỗi mạng
+  const [phrasesRaw, setPhrases] = useState<{ col: Pattern[]; pat: Pattern[] } | null>() // như synonyms
+  const fresh = loadedFor === query
+  const google = fresh ? googleRaw : LOADING
+  const senses = fresh ? sensesRaw : null
+  const details = fresh ? detailsRaw : null
+  const synonyms = fresh ? synonymsRaw : undefined
+  const phrases = fresh ? phrasesRaw : undefined
 
   useEffect(() => {
     if (!active) return
     let cancelled = false
+    setLoadedFor(query)
     setGoogle(LOADING)
     translateWithGoogle(query)
       .then((o) => !cancelled && setGoogle(toTranslation(o)))
@@ -116,13 +132,15 @@ function useSources(text: string, active: boolean) {
   }, [active, query, attempt])
 
   useEffect(() => {
-    if (!active || kind !== 'word') return
-    let cancelled = false
-    const word = query.toLowerCase()
+    if (!active) return
+    // Xoá trước khi xét từ/câu: sửa một từ thành câu thì nghĩa của từ cũ không được sót lại
     setSenses(null)
     setDetails(null)
     setSynonyms(undefined)
     setPhrases(undefined)
+    if (kind !== 'word') return
+    let cancelled = false
+    const word = query.toLowerCase()
     void (async () => {
       const found = await lookupPhrases(word)
       const vi = await translateLines(found?.collocations ?? []).catch(() => [])
@@ -140,6 +158,11 @@ function useSources(text: string, active: boolean) {
       cancelled = true
     }
   }, [active, kind, query, attempt])
+
+  // undefined = đoạn này không phải cụm (câu, từ đơn), null = đang phân tích
+  const taggable = kind === 'phrase' && isTaggable(query)
+  const tagged = usePhraseParts(active && taggable ? query : null)
+  const parts = taggable ? tagged : undefined
 
   // Từ điển Anh–Anh không hiện ra, chỉ dùng phiên âm và từ loại
   const enGroups = (details?.groups ?? []).filter((g) => g.usages.length > 0)
@@ -159,6 +182,7 @@ function useSources(text: string, active: boolean) {
     senses: senses ?? [],
     sensesLoading: kind === 'word' && senses === null,
     enGroups,
+    parts,
     synonyms,
     phrases,
     phonetic: details?.phonetic,
@@ -193,12 +217,27 @@ export default function DesktopTranslatePopup() {
   }, [apply])
 
   if (!state || state.mode === 'hidden' || !state.text) return null
-  return <Translator key={seq} initial={state} />
+  return (
+    <Translator
+      key={seq}
+      initial={state}
+      // Thẻ ghim đã sửa chữ: bôi lại đúng chữ gốc vẫn phải tính là chữ mới
+      onTextEdited={(text) => {
+        if (lastRef.current) lastRef.current = { ...lastRef.current, text }
+      }}
+    />
+  )
 }
 
 // ------------------------------------------------------------------ Biểu tượng + thẻ
-function Translator({ initial }: { initial: DesktopTranslateState }) {
-  const text = initial.text
+function Translator({
+  initial,
+  onTextEdited,
+}: {
+  initial: DesktopTranslateState
+  onTextEdited: (text: string) => void
+}) {
+  const [text, setText] = useState(initial.text) // sửa được ngay trong thẻ
   const [mode, setMode] = useState<'icon' | 'expanding' | 'card'>(
     initial.mode === 'card' ? 'card' : 'icon',
   )
@@ -236,6 +275,10 @@ function Translator({ initial }: { initial: DesktopTranslateState }) {
       pinned={pinned}
       maxH={maxH}
       saveKeys={saveKeys}
+      onEditText={(next) => {
+        setText(next)
+        onTextEdited(next)
+      }}
       onPin={(on) => {
         setPinned(on)
         void window.api.pinDesktopTranslate(on)
@@ -301,6 +344,7 @@ function TranslateCard({
   pinned,
   maxH,
   saveKeys,
+  onEditText,
   onPin,
 }: {
   text: string
@@ -308,6 +352,7 @@ function TranslateCard({
   pinned: boolean
   maxH: number
   saveKeys: string[]
+  onEditText: (text: string) => void
   onPin: (on: boolean) => void
 }) {
   const cardRef = useRef<HTMLDivElement>(null)
@@ -315,11 +360,13 @@ function TranslateCard({
   const headword = isWord ? src.query.toLowerCase() : src.query
 
   const isSentence = /[.!?]["”’)]?$/.test(text.trim()) || src.words.length > 6
+  const [editing, setEditing] = useState(false) // đang sửa chữ gốc
   const [picked, setPicked] = useState<Meaning[]>([]) // các nghĩa đã bấm, theo thứ tự bấm
   const [typed, setTyped] = useState<string | null>(null) // chữ tự gõ trong ô Nghĩa lưu
   const [synPicked, setSynPicked] = useState<string[]>([]) // từ đồng nghĩa lưu kèm (synKey)
-  const [colPicked, setColPicked] = useState<string[]>([]) // collocation / pattern lưu kèm
-  const [patPicked, setPatPicked] = useState<string[]>([])
+  // Collocation / pattern lưu kèm. null = chưa bấm gì -> lưu hết
+  const [colPicked, setColPicked] = useState<string[] | null>(null)
+  const [patPicked, setPatPicked] = useState<string[] | null>(null)
   const [synReady, setSynReady] = useState(true) // false = DB chưa có cột để lưu
   const [posFilter, setPosFilter] = useState('all')
   const [saved, setSaved] = useState(false)
@@ -429,8 +476,16 @@ function TranslateCard({
 
   const synGroups = src.synonyms ?? []
   const synChosen = synGroups.flatMap((g) => g.words).filter((s) => synPicked.includes(synKey(s)))
+  const collocations = src.phrases?.col ?? []
   const patterns = patternsFor(src.phrases?.pat ?? [], posList)
-  const extras = [...synChosen.map((s) => s.word), ...colPicked, ...patPicked] // mọi thứ lưu kèm
+  const colChosen = colPicked ?? collocations.map((p) => p.text)
+  const patChosen = patPicked ?? patterns.map((p) => p.text)
+  // Mọi thứ lưu kèm. Cụm và mẫu thường lưu hết nên chỉ ghi số lượng cho vừa một hàng
+  const extras = [
+    ...(colChosen.length > 0 ? [`${colChosen.length} collocation`] : []),
+    ...(patChosen.length > 0 ? [`${patChosen.length} pattern`] : []),
+    ...synChosen.map((s) => s.word),
+  ]
 
   const choosePos = (p: string) => {
     setPosFilter(p)
@@ -455,7 +510,7 @@ function TranslateCard({
 
   // target: bấm nút Lưu nhanh -> lưu thẳng vào bộ đó, ô chọn bộ đổi theo
   const save = (target = deckId) => {
-    if (!label.text || saved) return
+    if (!label.text || saved || editing) return // đang sửa: nghĩa trong ô còn là của chữ cũ
     window.api.saveDesktopTranslate(
       {
         word: headword,
@@ -463,8 +518,9 @@ function TranslateCard({
         phonetic: isWord ? src.phonetic : undefined,
         pos: activePos,
         synonyms: synChosen.length > 0 ? synonymLines(synChosen) : undefined,
-        collocation: colPicked.length > 0 ? colPicked.join('\n') : undefined,
-        pattern: patPicked.length > 0 ? patPicked.join('\n') : undefined,
+        // Chưa tra xong / lỗi mạng: để trống cho cửa sổ chính tự tra. Chuỗi rỗng = đã bỏ hết
+        collocation: src.phrases ? colChosen.join('\n') : undefined,
+        pattern: src.phrases ? patChosen.join('\n') : undefined,
       },
       target || undefined,
     )
@@ -491,6 +547,25 @@ function TranslateCard({
     window.setTimeout(() => setCopied(false), 1600)
   }
 
+  // Sửa chữ gốc xong -> dịch lại từ đầu, bỏ mọi lựa chọn thuộc về chữ cũ
+  const finishEdit = (next: string | null) => {
+    setEditing(false)
+    const value = next?.trim()
+    if (!value || value === text.trim()) return
+    stopSpeaking()
+    setSpeaking(false)
+    setPicked([])
+    setTyped(null)
+    setSynPicked([])
+    setColPicked(null)
+    setPatPicked(null)
+    setPosFilter('all')
+    setSaved(false)
+    setSrcOpen(false)
+    setForceOpen({})
+    onEditText(value)
+  }
+
   const toggleSpeak = () => {
     if (speaking) {
       stopSpeaking()
@@ -504,7 +579,7 @@ function TranslateCard({
   // Kéo thẻ bằng phần đầu thẻ (trừ nút / câu gốc): main dời cửa sổ theo con trỏ
   const dragging = useRef(false)
   const onHeadPointerDown = (e: ReactPointerEvent) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('button, .dt-srctext')) return
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button, textarea, .dt-srctext')) return
     dragging.current = true
     e.currentTarget.setPointerCapture(e.pointerId)
     window.api.dragDesktopTranslate('start')
@@ -517,6 +592,18 @@ function TranslateCard({
     dragging.current = false
     window.api.dragDesktopTranslate('end')
   }
+
+  const editBtn = (
+    <button
+      type="button"
+      className="dt-ibtn sm"
+      onClick={() => setEditing(true)}
+      title="Sửa và dịch lại"
+      aria-label="Sửa và dịch lại"
+    >
+      <Icon name="pencil" />
+    </button>
+  )
 
   const pickBtn = (value: string, opts: { pos?: string; className?: string; children?: ReactNode } = {}) => (
     <button
@@ -591,7 +678,7 @@ function TranslateCard({
     sections.push({ id: 'google', status, state, body })
   }
 
-  // Collocation và Pattern: bấm cụm nào thì lưu kèm cụm đó
+  // Collocation và Pattern: lưu kèm hết, bấm cụm nào thì bỏ cụm đó
   const pushPhrases = (id: 'col' | 'pat', list: Pattern[], chosen: string[], choose: (next: string[]) => void) => {
     const { name } = SOURCE_META[id]
     if (src.phrases === undefined) {
@@ -620,7 +707,7 @@ function TranslateCard({
       body: (
         <>
           <div className="dt-syn-bar">
-            {id === 'col' ? 'Bấm cụm muốn lưu kèm' : 'Bấm mẫu muốn lưu kèm'}
+            {allPicked ? 'Lưu kèm hết, bấm để bỏ bớt' : id === 'col' ? 'Bấm cụm muốn lưu kèm' : 'Bấm mẫu muốn lưu kèm'}
             <button type="button" className="dt-link" disabled={saved} onClick={() => choose(allPicked ? [] : all)}>
               {allPicked ? 'Bỏ chọn hết' : 'Chọn hết'}
             </button>
@@ -652,6 +739,30 @@ function TranslateCard({
   }
 
   pushTranslation(src.google, src.senses, src.sensesLoading)
+
+  if (src.parts === null) {
+    sections.push({ id: 'parts', status: 'loading', state: <Loading />, body: <Skeleton short /> })
+  } else if (src.parts && src.parts.length > 0) {
+    sections.push({
+      id: 'parts',
+      status: 'ok',
+      state: `${src.parts.length} từ`,
+      body: (
+        <div className="dt-parts">
+          {src.parts.map((p, i) => (
+            <span key={i}>
+              {p.word}
+              {shownPos(p) && (
+                <span className="dt-pos" title={posLabelVi(p.pos)}>
+                  {shownPos(p)}
+                </span>
+              )}
+            </span>
+          ))}
+        </div>
+      ),
+    })
+  }
 
   if (isWord) {
     const shown = synGroups.filter((g) => inPos(g.pos))
@@ -738,8 +849,8 @@ function TranslateCard({
       })
     }
 
-    pushPhrases('col', src.phrases?.col ?? [], colPicked, setColPicked)
-    pushPhrases('pat', patterns, patPicked, setPatPicked)
+    pushPhrases('col', collocations, colChosen, setColPicked)
+    pushPhrases('pat', patterns, patChosen, setPatPicked)
   }
 
   return (
@@ -766,7 +877,9 @@ function TranslateCard({
           onPointerCancel={onHeadPointerUp}
         >
           <div className="dt-head-main">
-            {isWord ? (
+            {editing ? (
+              <SourceEditor initial={isWord ? headword : text} onDone={finishEdit} />
+            ) : isWord ? (
               <div className="dt-word">
                 <strong>{headword}</strong>
                 {src.phonetic && <span className="dt-phon">{src.phonetic}</span>}
@@ -781,6 +894,7 @@ function TranslateCard({
                     <Icon name={speaking ? 'stop' : 'speak'} />
                   </button>
                 )}
+                {editBtn}
               </div>
             ) : (
               <>
@@ -806,6 +920,7 @@ function TranslateCard({
                       <Icon name={speaking ? 'stop' : 'speak'} />
                     </button>
                   )}
+                  {editBtn}
                 </div>
               </>
             )}
@@ -1006,6 +1121,71 @@ function TranslateCard({
           </div>
         </footer>
       </div>
+    </div>
+  )
+}
+
+// Sửa chữ gốc ngay ở đầu thẻ. Enter, nút Dịch lại hay bấm ra chỗ khác trong thẻ = dịch
+// lại; Esc = giữ chữ cũ.
+function SourceEditor({ initial, onDone }: { initial: string; onDone: (text: string | null) => void }) {
+  const [value, setValue] = useState(initial)
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const done = useRef(false) // Enter/Esc gỡ ô này đi có thể kéo theo blur -> chỉ báo một lần
+  const finish = (text: string | null) => {
+    if (done.current) return
+    done.current = true
+    onDone(text)
+  }
+
+  useEffect(() => {
+    const el = ref.current
+    el?.focus()
+    el?.setSelectionRange(el.value.length, el.value.length)
+  }, [])
+  // Ô cao theo chữ; dài quá thì cuộn trong ô (max-height bên CSS)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight + 2}px` // + viền trên dưới
+  }, [value])
+
+  return (
+    <div className="dt-edit">
+      <textarea
+        ref={ref}
+        className="dt-input"
+        rows={1}
+        spellCheck={false}
+        aria-label="Sửa chữ cần dịch"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Escape') {
+            e.stopPropagation() // chỉ thôi sửa, không đóng thẻ
+            finish(null)
+          } else if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            finish(value)
+          }
+        }}
+        onBlur={(e) => {
+          // Chuyển sang app khác (ô vẫn là activeElement) thì giữ nguyên chữ đang sửa dở
+          if (document.activeElement !== e.currentTarget) finish(value)
+        }}
+      />
+      <button
+        type="button"
+        className="dt-retry"
+        disabled={!value.trim()}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => finish(value)}
+        title="Dịch lại (Enter), Esc để thôi sửa"
+      >
+        <Icon name="refresh" />
+        Dịch lại
+      </button>
     </div>
   )
 }

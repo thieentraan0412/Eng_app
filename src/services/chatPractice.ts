@@ -15,7 +15,7 @@ export const COUNTS = [1, 2, 3, 4, 5, 10, 15, 20]
 
 /** Rỗng = lấy ngẫu nhiên trong tất cả */
 export interface PracticeSetup {
-  topics: string[]
+  topics: string[] // id chứ không phải tên, để đổi tên chủ đề ở màn Quản lý không làm mất lựa chọn
   groups: string[]
   levels: string[]
   count: number // số câu mỗi lượt
@@ -33,14 +33,15 @@ export function loadSetup(lib: Library): PracticeSetup {
   }
 }
 
-/** `topic`, `group`, `level`: lựa chọn lưu từ hồi mỗi ô chỉ chọn được một */
+/** `topic`, `group`, `level`: lựa chọn lưu từ hồi mỗi ô chỉ chọn được một. Chủ đề lưu từ bản trước là tên, nên nhận cả tên */
 export function fitSetup(
   lib: Library,
   s: Partial<PracticeSetup> & { topic?: string; group?: string; level?: string },
 ): PracticeSetup {
   const keep = (all: string[], picked: (string | undefined)[]) => all.filter((x) => picked.includes(x))
+  const topics = s.topics ?? [s.topic]
   return {
-    topics: keep(lib.topics.map((t) => t.name), s.topics ?? [s.topic]),
+    topics: lib.topics.filter((t) => topics.includes(t.id) || topics.includes(t.name)).map((t) => t.id),
     groups: keep(lib.groups.map((g) => g.id), s.groups ?? [s.group]),
     levels: keep(LEVELS.map((l) => l.id), s.levels ?? [s.level]),
     count: COUNTS.includes(s.count!) ? s.count! : 1,
@@ -91,7 +92,7 @@ const nextNo = (messages: ChatMessage[]) => Math.max(0, ...messages.flatMap(task
 /** Các câu cho lượt tới, đủ setup.count câu. Rỗng = không có pattern nào hợp lựa chọn, hoặc không còn chủ đề nào */
 export function nextSeeds(lib: Library, setup: PracticeSetup, messages: ChatMessage[]): PracticeSeed[] {
   const pool = patternsFor(lib, setup)
-  const chosen = lib.topics.filter((t) => setup.topics.includes(t.name))
+  const chosen = lib.topics.filter((t) => setup.topics.includes(t.id))
   const topics = chosen.length ? chosen : lib.topics
   if (!pool.length || !topics.length) return []
   // Tính cả câu vừa chọn, để các câu trong một lượt cũng khác pattern và chủ đề nhau.
@@ -127,8 +128,8 @@ function countOf(messages: ChatMessage[]): number | null {
 }
 
 /**
- * Câu ra tiếp khi nộp bài, đủ số câu đã chọn lúc bắt đầu. Lựa chọn cũ có thể không còn pattern nào (vừa ẩn bớt ở mục
- * Tài liệu): lấy rộng ra, hết sạch thì ra lại pattern đang làm, để bài vẫn nộp được.
+ * Câu ra tiếp khi nộp bài, đủ số câu đã chọn lúc bắt đầu. Lựa chọn cũ có thể không còn pattern nào (vừa ẩn bớt ở màn
+ * Quản lý): lấy rộng ra, hết sạch thì ra lại pattern đang làm, để bài vẫn nộp được.
  */
 export function seedsAfter(lib: Library, tasks: PracticeTask[], messages: ChatMessage[]): PracticeSeed[] {
   const { pattern, meaning, example, topic, level } = tasks[tasks.length - 1]

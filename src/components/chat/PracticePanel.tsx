@@ -17,8 +17,8 @@ export function PracticeSetupForm({
   initial: PracticeSetup
   busy: boolean
   onStart: (setup: PracticeSetup) => void
-  /** Sang mục Tài liệu để thêm, bớt chủ đề và pattern */
-  onManage: () => void
+  /** Mở màn Quản lý để thêm, sửa, ẩn chủ đề và pattern; kèm lựa chọn hiện tại để quay lại còn nguyên */
+  onManage: (setup: PracticeSetup) => void
   onClose: () => void
 }) {
   const [choice, setS] = useState(initial)
@@ -27,7 +27,7 @@ export function PracticeSetupForm({
   const count = lib.topics.length ? patternsFor(lib, s).length : 0
   // Các ô chọn được một hoặc nhiều; không tick gì là lấy tất cả
   const lists = [
-    { key: 'topics', label: 'Chủ đề', any: 'Ngẫu nhiên', unit: 'chủ đề', options: lib.topics.map(({ name }) => ({ id: name, name })) },
+    { key: 'topics', label: 'Chủ đề', any: 'Ngẫu nhiên', unit: 'chủ đề', options: lib.topics },
     { key: 'groups', label: 'Nhóm pattern', any: 'Tất cả', unit: 'nhóm', options: lib.groups },
     { key: 'levels', label: 'Mức độ', any: 'Tất cả', unit: 'mức độ', options: LEVELS.map((l) => ({ id: l.id, name: l.label })) },
   ] as const
@@ -43,7 +43,7 @@ export function PracticeSetupForm({
     >
       <div className="chat-practice-head">
         <b>Luyện viết câu theo pattern</b>
-        <button type="button" className="btn small" onClick={onManage} title="Thêm, bớt chủ đề và pattern ở mục Tài liệu">
+        <button type="button" className="btn small" onClick={() => onManage(s)} title="Thêm, sửa, ẩn chủ đề và pattern của Trợ lý">
           Quản lý
         </button>
         <button type="button" className="chat-ibtn" onClick={onClose} aria-label="Đóng phần chọn bài">

@@ -13,6 +13,7 @@ import { lookupWordDetails } from '../services/dictionaryDetails'
 import { rememberDeck } from '../services/recentDecks'
 import { translate, translateOnline } from '../services/translation'
 import { fetchEnrichment, phraseKind, searchSentences, shortPos } from '../services/enrich'
+import { posLine, tagPhrase } from '../services/phrasePos'
 import { track, useStudyTime } from '../services/studyTracker'
 import type { PageKey } from '../pages/pages'
 import DashboardPage from '../pages/DashboardPage'
@@ -27,7 +28,6 @@ import SentencePage from '../pages/SentencePage'
 import MindMapPage from '../pages/MindMapPage'
 import Task1CoachPage from '../pages/Task1CoachPage'
 import Task2CoachPage from '../pages/Task2CoachPage'
-import DocumentsPage from '../pages/DocumentsPage'
 import ChatPage from '../pages/ChatPage'
 import UsagePage from '../pages/UsagePage'
 import SettingsPage from '../pages/SettingsPage'
@@ -212,7 +212,7 @@ export default function AppLayout() {
       phonetic?: string
       pos?: string
       synonyms?: string
-      collocation?: string // đã chọn sẵn thì không tự lấy nữa
+      collocation?: string // đã chọn sẵn thì không tự lấy nữa ('' = cố ý bỏ hết)
       pattern?: string
       example?: string
       inferPos?: boolean
@@ -242,9 +242,8 @@ export default function AppLayout() {
     const inferredPos = entry.inferPos === false
       ? ''
       : data.pos[0] ?? (offPos && !/[\/,;]/.test(offPos) ? shortPos(offPos) : '')
-    const pos = entry.pos ?? inferredPos
-    const collocations = data.collocations.slice(0, 4)
-    const patterns = data.patterns.slice(0, 3)
+    // Cụm từ: ghi từ loại của từng từ ("adj + n")
+    const pos = entry.pos || posLine(await tagPhrase(word)) || inferredPos
 
     // Ví dụ: ưu tiên chính câu người dùng đang đọc, sau đó mới tìm theo từ loại.
     const byPos: Record<string, string[]> = data.examplesByPos
@@ -268,8 +267,8 @@ export default function AppLayout() {
       meaning,
       phonetic: entry.phonetic,
       pos: pos || undefined,
-      collocation: entry.collocation ?? (collocations.length ? collocations.join('\n') : undefined),
-      pattern: entry.pattern ?? (patterns.length ? patterns.join('\n') : undefined),
+      collocation: (entry.collocation ?? data.collocations.join('\n')) || undefined,
+      pattern: (entry.pattern ?? data.patterns.join('\n')) || undefined,
       synonyms: entry.synonyms,
       example: examples.length ? examples.join('\n') : undefined,
     })
@@ -381,10 +380,8 @@ export default function AppLayout() {
         return <Task1CoachPage onNavigate={setPage} />
       case 'task2':
         return <Task2CoachPage onNavigate={setPage} />
-      case 'documents':
-        return <DocumentsPage />
       case 'chat':
-        return <ChatPage onSaveWord={handleSaveChatWord} onNavigate={setPage} />
+        return <ChatPage onSaveWord={handleSaveChatWord} />
       case 'usage':
         return <UsagePage />
     }

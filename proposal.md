@@ -49,6 +49,8 @@ Trợ lý hiện trả lời tốt nhưng chưa biết gì về **việc học c
 
 ### 4.1. Đọc mục Tài liệu
 
+> **Cập nhật 01/01/2027:** "Tài liệu" trong đề xuất này là bài hướng dẫn IELTS song ngữ (`DATA/huong-dan-song-ngu.md`), không phải danh sách chủ đề và pattern ở màn Quản lý của Trợ lý. App không còn trang Tài liệu. Phần "12 hướng phát triển ý" của bài này đang nằm ở trang Luyện Task 2, nên nếu làm mục này thì dòng "Theo tài liệu" cần mở sang đó.
+
 **Dùng thế nào**
 - Hỏi "Cho mình ý về môi trường", app tự tìm mục "Môi trường" và gửi kèm cho AI.
 - Muốn chắc chắn đúng mục thì bấm nút **Tài liệu** cạnh ô nhập rồi tự chọn.

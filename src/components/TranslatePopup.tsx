@@ -9,8 +9,10 @@ import {
   hasVietnameseMarks,
   type PosSenses,
 } from '../services/translation'
-import { lookupWordDetails } from '../services/dictionaryDetails'
+import { lookupWordDetails, posLabelVi } from '../services/dictionaryDetails'
 import { splitPos, useMeaningPos, withPos } from '../services/meaningPos'
+import { isTaggable, shownPos } from '../services/phrasePos'
+import { usePhraseParts } from '../services/usePhraseParts'
 import { CloudApi, type Deck } from '../services/cloud/CloudApiClient'
 import { quickDecks } from '../services/recentDecks'
 import QuickDecks from './QuickDecks'
@@ -78,6 +80,8 @@ export default function TranslatePopup({ onSave }: Props) {
     senses,
     dictPos,
   )
+  // Cụm từ: từ loại của từng từ, lưu kèm vào thẻ
+  const parts = usePhraseParts(view?.kind === 'online' && isTaggable(view.text) ? view.text : null)
   const posGroups = senses ?? []
   const group = posGroups.find((g) => g.pos === posSel)
   const chosen = group // nghĩa đổi theo từ loại (tối đa 3 nghĩa)
@@ -230,7 +234,7 @@ export default function TranslatePopup({ onSave }: Props) {
     const below = popup.bottom + 8
     const above = popup.top - 8 - h
     setPosTop(below + h <= window.innerHeight - 8 ? below : Math.max(8, above))
-  }, [popup, view, vi, senses])
+  }, [popup, view, vi, senses, parts])
 
   if (!popup || !view) return null
 
@@ -339,6 +343,15 @@ export default function TranslatePopup({ onSave }: Props) {
             {phonetic && <span className="tp-phonetic">{phonetic}</span>}
           </div>
           {posChips}
+          {parts && parts.length > 0 && (
+            <div className="tp-parts">
+              {parts.map((p, i) => (
+                <span key={i}>
+                  {p.word} {shownPos(p) && <i title={posLabelVi(p.pos)}>{shownPos(p)}</i>}
+                </span>
+              ))}
+            </div>
+          )}
           <div className="tp-vi edit">{viInput}</div>
         </>
       )}

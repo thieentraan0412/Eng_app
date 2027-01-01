@@ -1,20 +1,21 @@
-// Trang "Tài liệu" — thêm, sửa, bỏ chủ đề và pattern mà Trợ lý dùng khi ra câu luyện viết.
+// Màn Quản lý của Trợ lý — thêm, sửa, bỏ chủ đề và pattern dùng khi ra câu luyện viết.
+// Mở từ nút Quản lý ở bảng "Luyện viết câu theo pattern", thay chỗ khung chat.
 //  - Mục có sẵn: bỏ đi chỉ là ẩn, khôi phục được; sửa rồi vẫn về được bản gốc.
 //  - Mục tự thêm: xóa là mất hẳn nên phải hỏi lại.
 // Cách gộp và lưu theo tài khoản: src/services/practiceLibrary.ts
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import ConfirmDialog from '../components/ConfirmDialog'
-import Icon from '../components/Icon'
-import { useAuth } from '../contexts/AuthContext'
-import type { PatternLevel } from '../data/task2Patterns'
-import { LEVELS } from '../services/chatPractice'
-import { errReason, isMissingSchema } from '../services/cloud/cloudError'
-import { foldQuery } from '../services/docSearch'
+import ConfirmDialog from '../ConfirmDialog'
+import Icon from '../Icon'
+import { useAuth } from '../../contexts/AuthContext'
+import type { PatternLevel } from '../../data/task2Patterns'
+import { LEVELS } from '../../services/chatPractice'
+import { errReason, isMissingSchema } from '../../services/cloud/cloudError'
+import { foldQuery } from '../../services/docSearch'
 import {
   changeLibrary, dropRow, putRow, reloadLibrary, setHidden, usePracticeLibrary,
   type Change, type Group, type Kind, type Library, type Pattern, type Topic,
-} from '../services/practiceLibrary'
-import '../styles/documents.css'
+} from '../../services/practiceLibrary'
+import '../../styles/practicemanager.css'
 
 const levelLabel = (id: string) => LEVELS.find((l) => l.id === id)?.label ?? ''
 const tidy = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -55,7 +56,7 @@ interface Notice {
   undo?: () => void
 }
 
-/** Việc các dòng cần gọi lên trang */
+/** Việc các dòng cần gọi lên màn Quản lý */
 interface Actions {
   lib: Library
   locked: boolean
@@ -66,7 +67,7 @@ interface Actions {
   remove: (kind: Kind, id: string, name: string) => void
 }
 
-export default function DocumentsPage() {
+export default function PracticeManager() {
   const { user } = useAuth()
   const { lib, status, saving } = usePracticeLibrary(user?.id)
   const [tab, setTab] = useState<'topics' | 'patterns'>('topics')
@@ -99,39 +100,42 @@ export default function DocumentsPage() {
   const actions: Actions = { lib, locked: saving || status === 'loading' || status === 'setup', save, run, remove }
 
   return (
-    <div className="page lib-page" aria-busy={status === 'loading'}>
-      <header className="lib-head">
-        <h1>Tài liệu</h1>
-        <p>Chủ đề và pattern mà Trợ lý dùng khi ra câu luyện viết. Thay đổi được lưu theo tài khoản, máy nào cũng thấy.</p>
-      </header>
+    <div className="chat-scrollwrap">
+      <div className="chat-scroll lib-scroll">
+        <div className="lib-page" aria-busy={status === 'loading'}>
+          <p className="lib-intro">
+            Trợ lý lấy chủ đề và pattern ở đây để ra câu luyện viết. Thay đổi được lưu theo tài khoản, máy nào cũng thấy.
+          </p>
 
-      {(status === 'setup' || status === 'offline') && (
-        <div className="lib-alert" role="alert">
-          <Icon name="alert" />
-          {status === 'setup' ? (
-            <p>
-              Chưa thêm, bớt được. Hãy chạy file <code>supabase/practice_library.sql</code> trong SQL Editor của Supabase,
-              rồi bấm Tải lại.
-            </p>
-          ) : (
-            <p>Chưa tải được thay đổi mới nhất, đang hiện bản lưu trên máy này. Kiểm tra kết nối mạng.</p>
+          {(status === 'setup' || status === 'offline') && (
+            <div className="lib-alert" role="alert">
+              <Icon name="alert" />
+              {status === 'setup' ? (
+                <p>
+                  Chưa thêm, bớt được. Hãy chạy file <code>supabase/practice_library.sql</code> trong SQL Editor của Supabase,
+                  rồi bấm Tải lại.
+                </p>
+              ) : (
+                <p>Chưa tải được thay đổi mới nhất, đang hiện bản lưu trên máy này. Kiểm tra kết nối mạng.</p>
+              )}
+              <button type="button" className="btn small" onClick={reloadLibrary}>
+                Tải lại
+              </button>
+            </div>
           )}
-          <button type="button" className="btn small" onClick={reloadLibrary}>
-            Tải lại
-          </button>
+
+          <div className="lib-tabs" role="group" aria-label="Chọn danh sách">
+            <button type="button" aria-pressed={tab === 'topics'} onClick={() => setTab('topics')}>
+              Chủ đề <span>{lib.topics.length}</span>
+            </button>
+            <button type="button" aria-pressed={tab === 'patterns'} onClick={() => setTab('patterns')}>
+              Pattern <span>{lib.patterns.length}</span>
+            </button>
+          </div>
+
+          {tab === 'topics' ? <Topics {...actions} /> : <Patterns {...actions} />}
         </div>
-      )}
-
-      <div className="lib-tabs" role="group" aria-label="Chọn danh sách">
-        <button type="button" aria-pressed={tab === 'topics'} onClick={() => setTab('topics')}>
-          Chủ đề <span>{lib.topics.length}</span>
-        </button>
-        <button type="button" aria-pressed={tab === 'patterns'} onClick={() => setTab('patterns')}>
-          Pattern <span>{lib.patterns.length}</span>
-        </button>
       </div>
-
-      {tab === 'topics' ? <Topics {...actions} /> : <Patterns {...actions} />}
 
       <div className="lib-live" role="status">
         {notice && (
@@ -142,7 +146,7 @@ export default function DocumentsPage() {
                 Hoàn tác
               </button>
             )}
-            <button type="button" className="lib-ibtn" onClick={() => setNotice(null)} aria-label="Đóng thông báo">
+            <button type="button" className="chat-ibtn" onClick={() => setNotice(null)} aria-label="Đóng thông báo">
               <Icon name="x" />
             </button>
           </div>
@@ -616,12 +620,12 @@ function RowActions({
           Về bản gốc
         </button>
       )}
-      <button ref={opener} type="button" className="lib-ibtn" onClick={onEdit} disabled={a.locked} aria-label={`Sửa “${name}”`} title="Sửa">
+      <button ref={opener} type="button" className="chat-ibtn" onClick={onEdit} disabled={a.locked} aria-label={`Sửa “${name}”`} title="Sửa">
         <Icon name="pencil" />
       </button>
       <button
         type="button"
-        className="lib-ibtn is-remove"
+        className="chat-ibtn is-remove"
         onClick={() => a.remove(kind, id, name)}
         disabled={a.locked}
         aria-label={removeLabel}

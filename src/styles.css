@@ -1950,6 +1950,22 @@ textarea::placeholder {
   border-color: var(--primary);
   color: #fff;
 }
+/* Cụm từ: từ loại của từng từ */
+.tp-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 0.85rem;
+  color: var(--text-soft);
+}
+.tp-parts > span {
+  white-space: nowrap;
+}
+.tp-parts i {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+}
 .tp-pos {
   display: inline-block;
   background: var(--surface-2);

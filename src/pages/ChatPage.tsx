@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ConfirmDialog from '../components/ConfirmDialog'
 import Icon from '../components/Icon'
 import Composer from '../components/chat/Composer'
+import PracticeManager from '../components/chat/PracticeManager'
 import { PracticeSetupForm } from '../components/chat/PracticePanel'
 import MessageList from '../components/chat/MessageList'
 import StudySetup from '../components/chat/StudySetup'
@@ -21,7 +22,6 @@ import { usePracticeLibrary } from '../services/practiceLibrary'
 import { unlockSpeech } from '../services/tts'
 import { isStudy, study, useStudy, wordsLeft } from '../services/vocabStudy'
 import '../styles/chat.css'
-import type { PageKey } from './pages'
 
 const NOTICE_KEY = 'chat_notice_ok'
 
@@ -30,14 +30,15 @@ const loadError = (e: unknown, what: string) =>
     ? 'Database chưa có bảng của trợ lý. Hãy chạy file supabase/chatbot.sql trong SQL Editor của Supabase.'
     : `Chưa tải được ${what}. Kiểm tra kết nối mạng.`
 
-export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveWord; onNavigate: (page: PageKey) => void }) {
+export default function ChatPage({ onSaveWord }: { onSaveWord: SaveWord }) {
   const { user } = useAuth()
   const s = useChat()
   const [listOpen, setListOpen] = useState(false) // danh sách dạng ngăn kéo ở màn hẹp
   const closeRef = useRef<HTMLButtonElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const [setup, setSetup] = useState<'write' | 'study' | null>(null) // bảng chọn bài đang mở trên ô nhập
+  // write, study: bảng chọn bài đang mở trên ô nhập · manage: màn quản lý chủ đề và pattern, thay chỗ khung chat
+  const [setup, setSetup] = useState<'write' | 'study' | 'manage' | null>(null)
   const { lib } = usePracticeLibrary(user?.id)
   const lesson = useStudy(user?.id)
   const [decks, setDecks] = useState<Deck[]>([])
@@ -80,6 +81,7 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
   if (!userId || s.userId !== userId) return null
 
   const studyOpen = lesson !== null && lesson.threadId === s.activeId // buổi học thay chỗ khung chat
+  const managing = setup === 'manage' && !studyOpen
   // Buổi học đang được mở lại: chờ, đừng hiện các tin nộp bài bên trong
   const messages = s.activeId && !savedStudy ? (s.messages[s.activeId] ?? []) : []
   const here = s.pending !== null && s.pending.threadId === s.activeId
@@ -148,8 +150,13 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
       <div className="chat-scrim" onClick={() => setListOpen(false)} />
       <section className="chat-main" aria-label="Khung nhắn tin">
         <header className="chat-head">
-          <h1 title={title}>{title}</h1>
-          {studyOpen ? (
+          {managing && (
+            <button type="button" autoFocus className="btn small chat-back" onClick={() => setSetup('write')}>
+              <Icon name="left" /> Quay lại
+            </button>
+          )}
+          <h1 title={managing ? undefined : title}>{managing ? 'Quản lý chủ đề và pattern' : title}</h1>
+          {managing ? null : studyOpen ? (
             <button type="button" className="btn small" onClick={() => pick(null)}>
               Về trò chuyện
             </button>
@@ -160,29 +167,33 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
               </button>
             )
           )}
-          {!studyOpen && s.activeId !== null && !openId && setup !== 'write' && (
+          {!studyOpen && !managing && s.activeId !== null && !openId && setup !== 'write' && (
             <button type="button" className="btn small" onClick={() => setSetup('write')}>
               Luyện viết
             </button>
           )}
-          <button
-            type="button"
-            className="chat-ibtn chat-new-mini"
-            onClick={() => pick(null)}
-            aria-label="Cuộc trò chuyện mới"
-          >
-            <Icon name="plus" />
-          </button>
-          <button
-            ref={toggleRef}
-            type="button"
-            className="chat-ibtn chat-list-toggle"
-            onClick={() => setListOpen(true)}
-            aria-label="Mở danh sách cuộc trò chuyện"
-            aria-expanded={listOpen}
-          >
-            <Icon name="clock" />
-          </button>
+          {!managing && (
+            <>
+              <button
+                type="button"
+                className="chat-ibtn chat-new-mini"
+                onClick={() => pick(null)}
+                aria-label="Cuộc trò chuyện mới"
+              >
+                <Icon name="plus" />
+              </button>
+              <button
+                ref={toggleRef}
+                type="button"
+                className="chat-ibtn chat-list-toggle"
+                onClick={() => setListOpen(true)}
+                aria-label="Mở danh sách cuộc trò chuyện"
+                aria-expanded={listOpen}
+              >
+                <Icon name="clock" />
+              </button>
+            </>
+          )}
         </header>
 
         {!noticeOk && (
@@ -214,6 +225,8 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
 
         {studyOpen ? (
           <VocabStudy session={lesson} onNew={newLesson} onLeave={() => pick(null)} />
+        ) : managing ? (
+          <PracticeManager />
         ) : (
           <>
             <MessageList
@@ -292,7 +305,10 @@ export default function ChatPage({ onSaveWord, onNavigate }: { onSaveWord: SaveW
                   saveSetup(choice)
                   newSentences(choice)
                 }}
-                onManage={() => onNavigate('documents')}
+                onManage={(choice) => {
+                  saveSetup(choice)
+                  setSetup('manage')
+                }}
                 onClose={() => setSetup(null)}
               />
             ) : openId && openId !== messages.at(-1)?.id && !here ? (

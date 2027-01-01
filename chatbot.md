@@ -297,6 +297,8 @@ App chọn pattern (105 mục trong `src/data/task2Patterns.ts`) và chủ đề
 
 **Chủ đề, nhóm pattern, mức độ** đều chọn được một hoặc nhiều, không tick gì là lấy tất cả. Chọn nhiều chủ đề thì các câu lần lượt xen kẽ giữa những chủ đề đó; pattern thì ưu tiên cái ít luyện nhất trong các nhóm và mức độ đã chọn.
 
+**Quản lý chủ đề và pattern:** bấm **Quản lý** ở bảng chọn bài, màn Quản lý thay chỗ khung chat; trang Tài liệu riêng đã bỏ (01/01/2027). Danh sách này chỉ dùng cho Trợ lý, không liên quan đến Chép câu. Lưu theo tài khoản ở `settings.practice_library`, như trước.
+
 **Số câu mỗi lượt** chọn 1-5, 10, 15 hoặc 20 (mặc định 1). Các câu trong một lượt khác pattern và chủ đề nhau. Mỗi lượt câu mới ra đúng số câu đã chọn lúc bắt đầu cuộc trò chuyện. Còn câu chưa đạt thì app chỉ hiện các câu đó để viết lại; câu mới (AI đã soạn cùng lượt chấm) được giữ lại, viết lại đạt hết mới hiện (28/12/2026). Lượt chỉ viết lại thì app gửi `next` rỗng: AI chỉ chấm, không soạn thêm câu. Hàm chat bản cũ không nhận `next` rỗng, nên app xin lại đúng các câu đang chờ; app biết bản nào qua `nextOptional` trong bài chấm. Một lần nộp nhiều nhất 40 câu.
 
 - Chấm 1-2 câu, hoặc ra tới 10 câu mới: Groq trước. Chấm từ 3 câu, hoặc ra trên 10 câu: Gemini trước, vì Groq (8.000 token/phút) có lúc bị cắt giữa chừng.
@@ -306,7 +308,7 @@ App chọn pattern (105 mục trong `src/data/task2Patterns.ts`) và chủ đề
 
 **Gợi ý từ:** mỗi câu có nút "Gợi ý", bấm mới hiện câu mẫu của pattern (kèm bản dịch nếu là pattern có sẵn trong app) và các cụm từ của câu kèm tiếng Anh, từ nào cần thì lưu vào bộ từ. Mỗi từ có thêm một pattern hoặc collocation do AI soạn (`hints[].use`), lưu từ thì lưu kèm vào thẻ (29/12/2026); câu ra từ bản cũ không có phần này. AI ghi mọi cụm mang nghĩa của câu, chỉ bỏ hư từ và phần đã có trong pattern (28/12/2026; trước đó chỉ 2-4 cụm khó nhất). Máy chủ bỏ cụm không có trong câu, cụm ghi lặp, và cắt ở 12 cụm. AI có lúc ngăn các cụm bằng dấu phẩy làm chúng dồn vào một dòng: máy chủ nay tách được, app cũng tự tách ở các bài đã lưu. AI soạn gợi ý cùng lúc với câu nên không tốn thêm lượt gọi. AI quên gợi ý thì câu vẫn dùng được, chỉ không có nút; câu ra từ bản cũ cũng vậy. Khi chấm bài, gợi ý nằm ở khóa JSON riêng (`next_goi_y`): để chung dòng với câu mới thì Gemini hay viết luôn câu đó bằng tiếng Anh.
 
-**Pattern ghi rõ chỗ trống:** dòng "Pattern:" ghi từng chỗ "…", sth, V… là noun, V hay mệnh đề; điều dễ nhầm nằm ở dòng "Cách dùng" trong gợi ý (29/12/2026). Dữ liệu ở `src/data/patternForms.ts`, khóa là tên pattern trong `task2Patterns.ts`: đổi tên hoặc thêm pattern ở đó thì sửa cả ở đây. Pattern tự thêm ở mục Tài liệu hiện như đã nhập; viết chỗ trống trong [ ] thì cũng thành ô.
+**Pattern ghi rõ chỗ trống:** dòng "Pattern:" ghi từng chỗ "…", sth, V… là noun, V hay mệnh đề; điều dễ nhầm nằm ở dòng "Cách dùng" trong gợi ý (29/12/2026). Dữ liệu ở `src/data/patternForms.ts`, khóa là tên pattern trong `task2Patterns.ts`: đổi tên hoặc thêm pattern ở đó thì sửa cả ở đây. Pattern tự thêm ở màn Quản lý hiện như đã nhập; viết chỗ trống trong [ ] thì cũng thành ô.
 
 Bài lưu trong `chat_messages.data.practice`, không cần sửa database.
 

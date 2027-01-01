@@ -132,7 +132,7 @@ create table if not exists public.settings (
   -- Chép câu › Tự động hiển thị câu chép: bộ đang dùng + câu hiện gần nhất
   -- {"folderId", "lastId", "at"}. DB đã có sẵn thì chạy supabase/sentence_reminder_place.sql.
   sentence_reminder    jsonb,
-  -- Tài liệu › chủ đề và pattern đã thêm, sửa, ẩn. DB đã có sẵn thì chạy supabase/practice_library.sql.
+  -- Trợ lý › Quản lý: chủ đề và pattern đã thêm, sửa, ẩn. DB đã có sẵn thì chạy supabase/practice_library.sql.
   practice_library     jsonb
 );
 

@@ -209,6 +209,33 @@ let quickTranslateHotkey = ''
 // cửa sổ. Không đổi kích thước giữa chừng nên bố cục đứng yên từ đầu tới cuối.
 const QUICK_TRANSLATE_SIZE = { width: 1040, height: 740 }
 
+function closeQuickTranslate(): boolean {
+  if (!quickTranslateWin || quickTranslateWin.isDestroyed()) return false
+  quickTranslateWin.close()
+  return true
+}
+
+// Esc đóng cửa sổ dịch kể cả khi con trỏ đang ở app khác: cửa sổ luôn nổi trên cùng
+// nên vẫn che màn hình, mà trang bên trong chỉ nhận được phím lúc đang giữ focus.
+// Chỉ giữ phím TRONG LÚC cửa sổ hiện để không chiếm Esc của ứng dụng khác.
+const QUICK_TRANSLATE_CLOSE_KEY = 'Escape'
+let closeKeyHeld = false
+
+function holdCloseKey() {
+  if (closeKeyHeld) return
+  try {
+    closeKeyHeld = globalShortcut.register(QUICK_TRANSLATE_CLOSE_KEY, closeQuickTranslate)
+  } catch {
+    /* không giữ được thì Esc vẫn chạy trong trang khi cửa sổ có focus */
+  }
+}
+
+function releaseCloseKey() {
+  if (!closeKeyHeld) return
+  globalShortcut.unregister(QUICK_TRANSLATE_CLOSE_KEY)
+  closeKeyHeld = false
+}
+
 function createQuickTranslateWindow() {
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const width = Math.min(QUICK_TRANSLATE_SIZE.width, display.workArea.width - 32)
@@ -244,7 +271,12 @@ function createQuickTranslateWindow() {
     quickTranslateWin?.show()
     quickTranslateWin?.focus()
   })
+  quickTranslateWin.on('show', holdCloseKey)
+  quickTranslateWin.on('restore', holdCloseKey)
+  quickTranslateWin.on('hide', releaseCloseKey)
+  quickTranslateWin.on('minimize', releaseCloseKey) // Win+D / Win+M
   quickTranslateWin.on('closed', () => {
+    releaseCloseKey()
     quickTranslateWin = null
   })
 
@@ -322,11 +354,7 @@ ipcMain.handle('quick-translate:open', (): boolean => {
   return true
 })
 
-ipcMain.handle('quick-translate:close', (): boolean => {
-  if (!quickTranslateWin || quickTranslateWin.isDestroyed()) return false
-  quickTranslateWin.close()
-  return true
-})
+ipcMain.handle('quick-translate:close', (): boolean => closeQuickTranslate())
 
 ipcMain.handle('quick-translate:hotkey:set', (_e, accel: string): boolean => {
   if (quickTranslateHotkey) {

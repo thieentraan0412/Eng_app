@@ -1,4 +1,4 @@
--- Mục "Tài liệu": nhớ theo TÀI KHOẢN các chủ đề và pattern đã thêm, sửa, ẩn cho phần
+-- Trợ lý › Luyện viết câu › Quản lý: nhớ theo TÀI KHOẢN các chủ đề và pattern đã thêm, sửa, ẩn cho phần
 -- luyện viết câu của Trợ lý, để bản cài, bản dev, máy khác hay web đều thấy giống nhau.
 -- Chạy trong Supabase → SQL Editor. An toàn khi chạy lại nhiều lần, không xóa gì.
 -- Bảng settings (mỗi tài khoản 1 dòng, chỉ chủ tài khoản đọc / ghi được) đã có từ schema.sql.

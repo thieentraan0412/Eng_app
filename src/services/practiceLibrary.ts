@@ -1,6 +1,6 @@
 // ============================================================
 // Chủ đề và pattern cho phần luyện viết câu của Trợ lý: danh sách có sẵn cộng phần
-// người dùng đã đổi ở mục Tài liệu. Chỉ lưu phần đã đổi, theo tài khoản
+// người dùng đã đổi ở màn Quản lý. Chỉ lưu phần đã đổi, theo tài khoản
 // (cột settings.practice_library). Bản trên máy để mở app là có ngay và dùng được
 // lúc mất mạng.
 // ============================================================

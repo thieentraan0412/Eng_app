@@ -150,6 +150,10 @@ const POS_INFO: Record<string, { label: string; description: string }> = {
     label: 'Động từ khuyết thiếu',
     description: 'Diễn tả khả năng, sự cho phép, nghĩa vụ, dự đoán hoặc mức độ chắc chắn.',
   },
+  to: {
+    label: 'To + động từ nguyên thể',
+    description: 'Chữ to đứng trước động từ nguyên thể: to do, to protect.',
+  },
 }
 
 const IRREGULAR_LEMMAS: Record<string, string> = {

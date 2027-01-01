@@ -111,7 +111,7 @@ export async function hasChatAccess(): Promise<boolean> {
   return data.length > 0
 }
 
-// ---------- Chủ đề và pattern đã đổi ở mục Tài liệu (services/practiceLibrary.ts) ----------
+// ---------- Chủ đề và pattern đã đổi ở màn Quản lý của Trợ lý (services/practiceLibrary.ts) ----------
 // Cột chưa có (chưa chạy supabase/practice_library.sql) thì ném lỗi, phía gọi báo cách bật.
 export async function loadPracticeEdits(): Promise<unknown> {
   const { data, error } = await supabase.from('settings').select('practice_library').maybeSingle()

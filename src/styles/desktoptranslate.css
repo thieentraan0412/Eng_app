@@ -229,6 +229,27 @@ body.popup-body {
   color: var(--muted);
 }
 
+/* Sửa chữ gốc rồi dịch lại */
+.dt-edit {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+body.popup-body .dt-root .dt-edit textarea.dt-input {
+  height: 32px;
+  min-height: 32px;
+  max-height: 160px;
+  padding: 5px 10px;
+  line-height: 20px;
+  font-size: 14px !important;
+  resize: none;
+}
+.dt-edit .dt-retry {
+  flex: 0 0 auto;
+  height: 32px;
+  margin: 0;
+}
+
 /* Hàng chip từ loại — lọc chung cho các khối */
 .dt-posbar {
   flex: 0 0 auto;
@@ -417,6 +438,18 @@ body.popup-body {
   width: auto;
   margin: 0;
   padding: 2px 7px;
+}
+/* Từ loại từng từ của cụm: mỗi từ đi liền nhãn của nó */
+.dt-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.dt-parts > span {
+  white-space: nowrap;
+}
+.dt-parts .dt-pos {
+  margin: 0 0 0 6px;
 }
 /* Từ đồng nghĩa: có viền và dấu + / ✓ để phân biệt với dòng nghĩa — bấm nghĩa là đưa
    vào ô Nghĩa lưu, còn bấm từ ở đây là thêm vào phần lưu kèm */

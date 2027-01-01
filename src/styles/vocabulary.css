@@ -868,6 +868,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Từ loại từng từ của cụm: "widespread adj" */
+.deck-detail .vocab-tok i {
+  margin-left: 3px;
+  font-weight: 600;
+  color: var(--muted);
+}
 .deck-detail .vocab-tok.is-pattern {
   background: transparent;
   border-style: dashed;

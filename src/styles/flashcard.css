@@ -649,7 +649,7 @@
   overflow-wrap: anywhere;
 }
 .rev-pos {
-  height: 18px;
+  min-height: 18px; /* cụm từ dài: "v + art + n + prep + n" có thể xuống dòng */
   display: inline-flex;
   align-items: center;
   padding: 0 5px;
