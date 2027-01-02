@@ -4,7 +4,7 @@
 //   Bộ gõ thay chữ thẳng vào ô (Unikey, EVKey) và bàn phím điện thoại: phím thật đã bị nuốt, chỉ hạ dấu được nên có
 //   thể thiếu chữ → gọi onBlocked để trang báo người dùng đổi bộ gõ.
 // Chỉ lọc đoạn vừa nhập; chữ đã có sẵn trong bài để nguyên.
-import { useRef, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type TextareaHTMLAttributes } from 'react'
+import { useRef, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type Ref, type TextareaHTMLAttributes } from 'react'
 import { toEnglishLetters } from '../services/englishInput'
 
 /** Phím không phải chữ cái: ký tự thường + ký tự khi giữ Shift (bàn phím QWERTY). */
@@ -38,9 +38,10 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChan
   onChange: (v: string) => void
   /** Vừa phải hạ dấu mà không biết phím thật: bài có thể thiếu chữ. */
   onBlocked?: () => void
+  inputRef?: Ref<HTMLTextAreaElement>
 }
 
-export default function EnglishTextarea({ value, onChange, onBlocked, ...rest }: Props) {
+export default function EnglishTextarea({ value, onChange, onBlocked, inputRef, ...rest }: Props) {
   const last = useRef(value)
   last.current = value
   const fixing = useRef(false)
@@ -138,6 +139,7 @@ export default function EnglishTextarea({ value, onChange, onBlocked, ...rest }:
   return (
     <textarea
       {...rest}
+      ref={inputRef}
       value={value}
       onChange={onInput}
       onKeyDown={(e) => {

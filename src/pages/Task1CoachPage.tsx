@@ -1,7 +1,10 @@
 // Trang "Luyện Task 1" — người học tự viết trọn một bài IELTS Writing Task 1, cùng bố cục với Luyện Task 2.
 //   Trái: đề bài (chữ + ảnh biểu đồ, lưu ở Supabase Storage) và dạng đề tự chọn (Compare / Trend + Compare).
 //   Phải: một trang giấy trắng để viết cả bài, không câu khung, không gợi ý.
-//   Nút Tài liệu: bảng công thức của dạng đã chọn (DATA/compare.md · DATA/trendandcompare.md), mặc định đóng.
+//   Nút Tài liệu, mặc định đóng, có 2 tab: bảng công thức của dạng đã chọn (DATA/compare.md · DATA/trendandcompare.md)
+//   và từ vựng theo 20 chủ đề (DATA/voc.html).
+//   Nút Trợ lý AI, mặc định đóng: cột bên phải giấy, đọc số liệu từ ảnh đề rồi gợi ý theo khung của tài liệu
+//   (components/CoachAi.tsx).
 // Trang mở ra danh sách bài (bảng task1_essays trên Supabase, đồng bộ app ↔ web); mọi thay đổi tự lưu sau khi ngừng gõ.
 // Dữ liệu: src/data/task1Outlines.ts · Ảnh đề: components/PromptImage.tsx (cần chạy supabase/task1_images.sql)
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -19,9 +22,14 @@ import { CloudApi, type Task1Essay } from '../services/cloud/CloudApiClient'
 import { errText, isMissingSchema } from '../services/cloud/cloudError'
 import { asT1Image, removeEssayImages, removeT1Images, type T1Image } from '../services/cloud/task1Images'
 import { ImageViewer, PromptImageField, useBlockFileDrop } from '../components/PromptImage'
+import { useTopicVocab } from '../components/TopicVocab'
+import CoachAi, { useCoachAi } from '../components/CoachAi'
+import type { SaveWord } from '../components/chat/VocabCards'
+import { asMemo, task1Directions, task1Frame, type CoachMemo } from '../services/coachAi'
 import '../styles/mindmap.css'
 import '../styles/task2coach.css'
 import '../styles/task1coach.css'
+import '../styles/coachai.css'
 
 // ------------------------------------------------------------------ Trạng thái
 // Bản lưu cũ viết từng câu vào ô riêng (lines, fills) và có bước 1 / 2 (step): normalize ghép các câu đó
@@ -32,6 +40,7 @@ interface T1State {
   typeId: T1TypeId | null // người học tự chọn, app chỉ đối chiếu khi được hỏi
   compared: boolean
   essay: string // cả bài viết
+  ai: CoachMemo // số liệu của biểu đồ và gợi ý của Trợ lý AI
 }
 
 const NEED_SQL = 'Chưa có bảng lưu bài Luyện Task 1. Mở Supabase → SQL Editor, chạy file supabase/task1_essays.sql rồi tải lại trang.'
@@ -43,6 +52,7 @@ const INITIAL: T1State = {
   typeId: null,
   compared: false,
   essay: '',
+  ai: {},
 }
 
 /** Bản lưu cũ: câu viết theo ô, khóa `dạng đề.số câu` → mỗi phần Intro / Overview / Body thành một đoạn.
@@ -74,6 +84,7 @@ function normalize(raw: unknown): T1State {
     image: asT1Image(s.image),
     typeId: findT1Type(s.typeId) ? s.typeId! : null,
     essay: typeof s.essay === 'string' ? s.essay : joinOldLines({ ...s.lines }, s.typeId),
+    ai: asMemo(s.ai),
   }
 }
 
@@ -105,7 +116,14 @@ function loadFilter(): ListFilter {
 }
 
 // ------------------------------------------------------------------ Trang: danh sách bài
-export default function Task1CoachPage({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
+interface PageProps {
+  onNavigate?: (p: PageKey) => void
+  /** Tài khoản được dùng AI (bảng chat_access). */
+  aiAccess: boolean
+  onSaveWord: SaveWord
+}
+
+export default function Task1CoachPage({ onNavigate, aiAccess, onSaveWord }: PageProps) {
   const [essays, setEssays] = useState<Task1Essay[]>([])
   const [openId, setOpenId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -209,7 +227,7 @@ export default function Task1CoachPage({ onNavigate }: { onNavigate?: (p: PageKe
   const onSaved = (row: Task1Essay) => setEssays((l) => [row, ...l.filter((x) => x.id !== row.id)])
 
   const open = essays.find((e) => e.id === openId)
-  if (open) return <Task1Editor key={open.id} essay={open} onBack={() => setOpenId(null)} onSaved={onSaved} onNavigate={onNavigate} />
+  if (open) return <Task1Editor key={open.id} essay={open} onBack={() => setOpenId(null)} onSaved={onSaved} onNavigate={onNavigate} aiAccess={aiAccess} onSaveWord={onSaveWord} />
 
   const patchFilter = (p: Partial<ListFilter>) => setFilter((f) => ({ ...f, ...p }))
 
@@ -407,16 +425,20 @@ function Task1Editor({
   onBack,
   onSaved,
   onNavigate,
-}: {
+  aiAccess,
+  onSaveWord,
+}: PageProps & {
   essay: Task1Essay
   onBack: () => void
   onSaved: (row: Task1Essay) => void
-  onNavigate?: (p: PageKey) => void
 }) {
   const [st, setSt] = useState<T1State>(() => normalize(essay.data))
   const [leaving, setLeaving] = useState(false)
   const [tab, setTab] = useState<string>('') // phần công thức đang xem trong Tài liệu
   const [viewing, setViewing] = useState(false) // trình xem ảnh đề toàn màn hình
+  const vocab = useTopicVocab()
+  const [aiOpen, setAiOpen] = useState(false)
+  const sheetRef = useRef<HTMLTextAreaElement>(null)
   const stRef = useRef(st)
   stRef.current = st
   // Ảnh đề đã bị thay / xóa: chỉ xóa khỏi kho sau khi bài trên cloud đã thôi trỏ tới nó,
@@ -494,8 +516,27 @@ function Task1Editor({
     </>
   )
 
+  // ---------------------------------------------------------------- Trợ lý AI
+  const ai = useCoachAi({
+    task: 1,
+    prompt: st.prompt,
+    typeName: type?.vi ?? '',
+    lines: useMemo(() => (type ? task1Frame(type) : []), [type]),
+    frameKey: type?.id ?? '',
+    bodies: [],
+    stance: '',
+    directions: useMemo(() => (type ? task1Directions(type) : []), [type]),
+    imagePath: st.image?.path,
+    essay: st.essay,
+    sheetRef,
+    memo: st.ai,
+    onMemo: (update) => setSt((s) => ({ ...s, ai: update(s.ai) })),
+    onPrompt: (prompt) => patch({ prompt, compared: false }),
+    onSaveWord,
+  })
+
   // ---------------------------------------------------------------- Tài liệu: bảng công thức của dạng đề
-  const renderDocs = () => {
+  const renderGuide = () => {
     if (!type) return <p className="mt-empty">Chọn dạng đề ở phần Đề bài để xem công thức của dạng đó.</p>
     const cur = type.guide.find((g) => g.id === tab) ?? type.guide[0]
     return (
@@ -516,8 +557,17 @@ function Task1Editor({
 
   return (
     <>
-      <CoachDesk onBack={() => void back()} leaving={leaving} save={save} saveErr={saveErr} onRetry={() => void flush()} brief={brief} docs={renderDocs()}>
-        <Paper task={1} prompt={st.prompt} value={st.essay} min={MIN_WORDS} onChange={(v) => patch({ essay: v })} onNavigate={onNavigate} />
+      <CoachDesk
+        onBack={() => void back()}
+        leaving={leaving}
+        save={save}
+        saveErr={saveErr}
+        onRetry={() => void flush()}
+        brief={brief}
+        docs={[{ id: 'guide', label: 'Công thức', view: '', body: renderGuide() }, vocab]}
+        aside={aiAccess ? { open: aiOpen, onToggle: () => setAiOpen((v) => !v), body: <CoachAi ai={ai} onClose={() => setAiOpen(false)} /> } : undefined}
+      >
+        <Paper sheetRef={sheetRef} task={1} prompt={st.prompt} value={st.essay} min={MIN_WORDS} onChange={(v) => patch({ essay: v })} onNavigate={onNavigate} />
       </CoachDesk>
       {viewing && st.image && <ImageViewer image={st.image} prompt={st.prompt} onClose={() => setViewing(false)} />}
     </>

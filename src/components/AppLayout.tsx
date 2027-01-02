@@ -377,9 +377,9 @@ export default function AppLayout() {
       case 'mindmap':
         return <MindMapPage onNavigate={setPage} />
       case 'task1':
-        return <Task1CoachPage onNavigate={setPage} />
+        return <Task1CoachPage onNavigate={setPage} aiAccess={chatAccess} onSaveWord={handleSaveChatWord} />
       case 'task2':
-        return <Task2CoachPage onNavigate={setPage} />
+        return <Task2CoachPage onNavigate={setPage} aiAccess={chatAccess} onSaveWord={handleSaveChatWord} />
       case 'chat':
         return <ChatPage onSaveWord={handleSaveChatWord} />
       case 'usage':

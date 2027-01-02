@@ -75,8 +75,7 @@
   gap: 12px;
   padding: 16px 18px 18px;
 }
-.tc-brief h2,
-.tc-docs h2 {
+.tc-brief h2 {
   font: 800 17px/1.3 var(--mt-font-d);
 }
 
@@ -155,8 +154,40 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px 10px 18px;
+  min-height: 48px;
+  padding: 0 12px 0 18px;
   border-bottom: 1px solid var(--mt-rule-soft);
+}
+/* Tab tài liệu: gạch chân nằm đè lên viền dưới của hàng đầu khung */
+.tc-doctabs {
+  display: flex;
+  align-self: stretch;
+  gap: 20px;
+  margin-bottom: -1px;
+}
+.tc-doctabs button {
+  padding: 2px 0 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--mt-muted);
+  font: 700 15px/1.3 var(--mt-font-d);
+  cursor: pointer;
+}
+.tc-doctabs button:hover {
+  color: var(--mt-ink);
+}
+.tc-doctabs button:active {
+  color: var(--mt-m-ink);
+}
+.tc-doctabs button[aria-pressed='true'] {
+  border-bottom-color: var(--mt-m);
+  color: var(--mt-ink);
+}
+.tc-doctabs button:focus-visible {
+  outline: 2px solid var(--mt-m);
+  outline-offset: -6px;
+  border-radius: 8px;
 }
 .tc-docsbody {
   display: grid;
@@ -168,6 +199,9 @@
   padding: 14px 18px 18px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.tc-docsbody[hidden] {
+  display: none;
 }
 .tc-docsbody:focus-visible {
   outline: 2px solid var(--mt-m);
@@ -650,6 +684,70 @@
   letter-spacing: 0.04em;
 }
 
+/* ------------------------------------------------------------------ Từ vựng theo chủ đề (Task 1, Task 2) */
+.tc-vochead {
+  display: grid;
+}
+.tc-vochead .tc-search {
+  max-width: none;
+}
+.tc-vochead .mt-hint:empty {
+  margin: 0;
+}
+/* 20 chủ đề: hai cột đều nhau, ô thấp để thấy được nhiều chủ đề cùng lúc */
+.tc-voctopics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.tc-dir.tc-voctopic {
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+}
+.tc-voctopic b {
+  min-width: 0;
+  overflow-wrap: break-word;
+  font: 600 13.5px/1.3 var(--mt-font-b);
+}
+.tc-vocno {
+  flex: 0 0 auto;
+  width: 18px;
+  color: var(--tn-ink);
+  font: 600 12px/1.3 var(--mt-font-m);
+  text-align: right;
+}
+.tc-voclink {
+  justify-self: start;
+}
+/* Cụm từ | nghĩa; khung đủ rộng thì chia hai cột cho đỡ phải cuộn */
+.tc-voc {
+  margin: 0;
+  padding: 0;
+  columns: 2 360px;
+  column-gap: 28px;
+  list-style: none;
+}
+.tc-voc li {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--mt-rule-soft);
+  break-inside: avoid;
+  overflow-wrap: break-word;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.tc-voc [lang='en'] {
+  color: var(--mt-ink);
+  font-weight: 600;
+}
+.tc-voc li > :last-child {
+  color: var(--mt-ink-soft);
+}
+
 /* ------------------------------------------------------------------ Danh sách bài
    Lưới thẻ. Mép trên thẻ và hai chấm cạnh tên dạng đề là hai màu thân bài của dạng đó;
    thanh dưới đề là số từ đã viết so với mức tối thiểu. */
@@ -701,6 +799,9 @@
   background: none;
   color: var(--mt-ink);
   font: 14px/1.4 var(--mt-font-b);
+}
+.mt-page .tc-search input:focus {
+  box-shadow: none;
 }
 .tc-search input::placeholder {
   color: var(--mt-muted);
@@ -1115,8 +1216,16 @@
     flex: 1 1 100%;
   }
   .tc-paperfoot .mt-mini,
-  .tc-docs .mt-mini {
+  .tc-docs .mt-mini,
+  .tc-voclink {
     min-height: 40px;
+  }
+  .tc-dir.tc-voctopic {
+    min-height: 44px;
+  }
+  .tc-docs > header {
+    min-height: 52px;
+    padding-left: 14px;
   }
   .tc-select select {
     height: 42px;

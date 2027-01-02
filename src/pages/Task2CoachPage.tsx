@@ -1,12 +1,15 @@
 // Trang "Luyện Task 2" — người học tự viết trọn một bài IELTS Writing Task 2.
 //   Trái: đề bài và dạng đề tự chọn (rồi mới so với app).
 //   Phải: một trang giấy trắng để viết cả bài, không câu khung, không gợi ý.
-//   Nút Tài liệu: 12 hướng phát triển ý (DATA/huong-dan-song-ngu.html mục 3), mặc định đóng. Bấm một hướng để
-//   xem câu hỏi chính, ý triển khai, 6 câu hỏi kèm câu ví dụ, collocation, chuỗi lập luận, đoạn mẫu.
+//   Nút Tài liệu, mặc định đóng, có 2 tab:
+//     12 hướng phát triển ý (DATA/huong-dan-song-ngu.html mục 3): bấm một hướng để xem câu hỏi chính, ý triển khai,
+//     6 câu hỏi kèm câu ví dụ, collocation, chuỗi lập luận, đoạn mẫu.
+//     Từ vựng theo 20 chủ đề (DATA/voc.html).
+//   Nút Trợ lý AI, mặc định đóng: cột bên phải giấy, gợi ý theo khung và 12 hướng của tài liệu (components/CoachAi.tsx).
 // Trang mở ra danh sách bài (bảng task2_essays trên Supabase, đồng bộ app ↔ web); bấm một bài mới vào
 // giao diện làm bài ở trên, mọi thay đổi tự lưu sau khi ngừng gõ.
 // Dữ liệu: src/data/task2MindMap.ts · task2Outlines.ts · task2DirectionGuides.ts
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import '@fontsource/overpass/600.css'
 import '@fontsource/overpass/700.css'
 import '@fontsource/overpass/800.css'
@@ -14,6 +17,9 @@ import '@fontsource/overpass-mono/500.css'
 import '@fontsource/overpass-mono/600.css'
 import Icon from '../components/Icon'
 import { CoachDesk, Field, Paper, Rich, ToneDots, TypeSelect, WordBar, clip, countWords, has, relTime, useAutosave } from '../components/CoachKit'
+import { useTopicVocab } from '../components/TopicVocab'
+import CoachAi, { useCoachAi } from '../components/CoachAi'
+import type { SaveWord } from '../components/chat/VocabCards'
 import type { PageKey } from './pages'
 import { DIRECTIONS, ESSAY_TYPES, SIX_W, findDirection, findEssayType } from '../data/task2MindMap'
 import { OUTLINE_CHOICES, defaultChoice, outlineFor, type Outline } from '../data/task2Outlines'
@@ -21,10 +27,12 @@ import type { PatternLevel } from '../data/task2Patterns'
 import { DIRECTION_GUIDES, type DirectionGuide } from '../data/task2DirectionGuides'
 import { ideaSentences } from '../data/task2IdeaSentences'
 import { detectEssayType } from '../services/essayType'
+import { TASK2_DIRECTIONS, asMemo, task2Frame, type CoachMemo } from '../services/coachAi'
 import { CloudApi, type Task2Essay } from '../services/cloud/CloudApiClient'
 import { errText, isMissingSchema } from '../services/cloud/cloudError'
 import '../styles/mindmap.css'
 import '../styles/task2coach.css'
+import '../styles/coachai.css'
 
 // ------------------------------------------------------------------ Trạng thái
 // Bản lưu cũ viết từng câu vào 13 ô (lines, fills), có bước 1 / 2 (step) và trường sixw / bodies: normalize
@@ -35,6 +43,7 @@ interface CoachState {
   choice: string | null // kiểu outline của dạng Ưu / Nhược điểm: listing · adv · dis
   compared: boolean
   essay: string // cả bài viết
+  ai: CoachMemo // gợi ý của Trợ lý AI
 }
 
 const MIN_WORDS = 250
@@ -79,6 +88,7 @@ const INITIAL: CoachState = {
   choice: null,
   compared: false,
   essay: '',
+  ai: {},
 }
 
 /** Bản lưu cũ có 3 ô Mở bài / Thesis / Kết luận → chuyển thành câu 1, 2, 13. */
@@ -117,6 +127,7 @@ function normalize(raw: unknown): CoachState {
     typeId: isBookType(s.typeId) ? s.typeId : null,
     choice: splitChoices(s.typeId).some((c) => c.id === s.choice) ? s.choice! : (splitChoices(s.typeId)[0]?.id ?? null),
     essay: typeof s.essay === 'string' ? s.essay : joinOldLines({ ...migrateLines(s as Record<string, string | undefined>), ...s.lines }),
+    ai: asMemo(s.ai),
   }
 }
 
@@ -193,7 +204,14 @@ const DIR_GROUPS = [
 const LEVEL_VI: Record<PatternLevel, string> = { basic: 'Cơ bản', mid: 'Trung cấp', adv: 'Nâng cao' }
 
 // ------------------------------------------------------------------ Trang: danh sách bài
-export default function Task2CoachPage({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
+interface PageProps {
+  onNavigate?: (p: PageKey) => void
+  /** Tài khoản được dùng AI (bảng chat_access). */
+  aiAccess: boolean
+  onSaveWord: SaveWord
+}
+
+export default function Task2CoachPage({ onNavigate, aiAccess, onSaveWord }: PageProps) {
   const [essays, setEssays] = useState<Task2Essay[]>([])
   const [openId, setOpenId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -293,7 +311,7 @@ export default function Task2CoachPage({ onNavigate }: { onNavigate?: (p: PageKe
   const onSaved = (row: Task2Essay) => setEssays((l) => [row, ...l.filter((x) => x.id !== row.id)])
 
   const open = essays.find((e) => e.id === openId)
-  if (open) return <Task2Editor key={open.id} essay={open} onBack={() => setOpenId(null)} onSaved={onSaved} onNavigate={onNavigate} />
+  if (open) return <Task2Editor key={open.id} essay={open} onBack={() => setOpenId(null)} onSaved={onSaved} onNavigate={onNavigate} aiAccess={aiAccess} onSaveWord={onSaveWord} />
 
   const patchFilter = (p: Partial<ListFilter>) => setFilter((f) => ({ ...f, ...p }))
 
@@ -485,16 +503,21 @@ function Task2Editor({
   onBack,
   onSaved,
   onNavigate,
-}: {
+  aiAccess,
+  onSaveWord,
+}: PageProps & {
   essay: Task2Essay
   onBack: () => void
   onSaved: (row: Task2Essay) => void
-  onNavigate?: (p: PageKey) => void
 }) {
   const [st, setSt] = useState<CoachState>(() => normalize(essay.data))
   const [leaving, setLeaving] = useState(false)
   // Hướng đang xem trong Tài liệu (null = danh sách 12 hướng)
   const [dir, setDir] = useState<string | null>(null)
+  const vocab = useTopicVocab()
+  const [docsAsk, setDocsAsk] = useState<{ tab: string } | null>(null)
+  const [aiOpen, setAiOpen] = useState(false)
+  const sheetRef = useRef<HTMLTextAreaElement>(null)
 
   // Tự lưu lên cloud
   const { save, saveErr, flush } = useAutosave(st, (s) => CloudApi.updateTask2Essay(essay.id, titleOf(s), s), onSaved)
@@ -547,8 +570,36 @@ function Task2Editor({
     </>
   )
 
+  // ---------------------------------------------------------------- Trợ lý AI
+  const outline = st.typeId ? outlineFor(st.typeId, st.choice ?? defaultChoice(st.typeId, st.prompt)) : undefined
+  // Dạng đề có nhiều quan điểm nhưng chung một khung (Đồng ý / Không đồng ý): chọn phía ngay trong cột AI.
+  // Dạng Ưu / Nhược điểm thì phía đã nằm trong ô Dạng đề.
+  const sides = st.typeId ? OUTLINE_CHOICES[st.typeId] ?? [] : []
+  const askSide = sides.length > 0 && !splitChoices(st.typeId).length
+  const side = sides.find((c) => c.id === (askSide ? st.ai.stance : st.choice)) ?? sides[0]
+  const ai = useCoachAi({
+    task: 2,
+    prompt: st.prompt,
+    typeName: outline && option ? option.vi : '',
+    lines: useMemo(() => (outline ? task2Frame(outline, side?.id) : []), [outline, side?.id]),
+    frameKey: `${outline?.id ?? ''}.${side?.id ?? ''}`,
+    bodies: outline?.bodyNames ?? [],
+    stance: side?.label ?? '',
+    stances: askSide ? sides : undefined,
+    directions: TASK2_DIRECTIONS,
+    essay: st.essay,
+    sheetRef,
+    memo: st.ai,
+    onMemo: (update) => setSt((s) => ({ ...s, ai: update(s.ai) })),
+    onOpenDirection: (id) => {
+      setDir(id)
+      setDocsAsk({ tab: 'dirs' })
+    },
+    onSaveWord,
+  })
+
   // ---------------------------------------------------------------- Tài liệu: 12 hướng phát triển ý (DATA/huong-dan-song-ngu.html mục 3)
-  const renderDocs = () => {
+  const renderDirections = () => {
     const g = dir ? DIRECTION_GUIDES[dir] : undefined
     if (g && dir) return <DirectionView id={dir} no={findDirection(dir)?.no ?? 0} g={g} onClose={() => setDir(null)} />
     return DIR_GROUPS.map((gr) => (
@@ -576,8 +627,18 @@ function Task2Editor({
   }
 
   return (
-    <CoachDesk onBack={() => void back()} leaving={leaving} save={save} saveErr={saveErr} onRetry={() => void flush()} brief={brief} docs={renderDocs()} docsKey={dir ?? ''}>
-      <Paper task={2} prompt={st.prompt} value={st.essay} min={MIN_WORDS} onChange={(v) => patch({ essay: v })} onNavigate={onNavigate} />
+    <CoachDesk
+      onBack={() => void back()}
+      leaving={leaving}
+      save={save}
+      saveErr={saveErr}
+      onRetry={() => void flush()}
+      brief={brief}
+      docs={[{ id: 'dirs', label: '12 hướng', view: dir ?? '', body: renderDirections() }, vocab]}
+      docsAsk={docsAsk}
+      aside={aiAccess ? { open: aiOpen, onToggle: () => setAiOpen((v) => !v), body: <CoachAi ai={ai} onClose={() => setAiOpen(false)} /> } : undefined}
+    >
+      <Paper sheetRef={sheetRef} task={2} prompt={st.prompt} value={st.essay} min={MIN_WORDS} onChange={(v) => patch({ essay: v })} onNavigate={onNavigate} />
     </CoachDesk>
   )
 }

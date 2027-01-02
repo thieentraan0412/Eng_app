@@ -66,6 +66,70 @@ export type PracticeRequest =
 /** Lưu cùng tin (data.practice), ở cả tin của người dùng lẫn câu trả lời */
 export type Practice = PracticeRequest | { kind: 'task'; tasks: PracticeTask[] } | PracticeReview
 
+// ---------- Trợ lý ở trang Luyện Task (khớp với supabase/functions/chat/coach.ts) ----------
+export interface CoachDirection {
+  id: string
+  name: string
+  hint: string
+}
+export interface CoachRequest {
+  kind: 'chart' | 'ideas' | 'plan' | 'line' | 'vocab' | 'next' | 'fix' | 'essay'
+  task: 1 | 2
+  prompt: string
+  type?: string
+  stance?: string
+  data?: string
+  bodies?: string[]
+  lines?: { no: number; part: string; role: string; frame: string; guide: string; idea?: string }[]
+  directions?: CoachDirection[]
+  phrases?: string[]
+  essay?: string
+  text?: string
+  no?: number
+  image?: string
+}
+export interface CoachIdea {
+  id: string
+  body: number // hợp với thân bài 1 hay 2; 0 = không gắn với thân bài nào
+  why: string
+  points: { vi: string; en: string }[]
+  chain: string
+}
+export interface CoachOption {
+  en: string
+  vi: string
+  use: string
+}
+export interface CoachWord {
+  word: string
+  pos: string
+  meaning: string
+  use: string
+  example: string
+  vi: string
+}
+export interface CoachParagraph {
+  part: string
+  en: string
+  vi: string
+}
+export interface CoachFix {
+  comment: string
+  fixes: { from: string; to: string; why: string }[]
+  corrected: string // rỗng nếu đoạn không có lỗi
+  better: string
+  notes: Note[]
+}
+export type CoachReply =
+  | { kind: 'chart'; question: string; data: string }
+  | { kind: 'ideas'; ideas: CoachIdea[] }
+  | { kind: 'plan'; ideas: Record<string, string> }
+  | { kind: 'line'; options: CoachOption[] }
+  | { kind: 'next'; no: number; options: CoachOption[] }
+  | { kind: 'vocab'; words: CoachWord[] }
+  | ({ kind: 'fix' } & CoachFix)
+  | { kind: 'essay'; paragraphs: CoachParagraph[] }
+
 export interface ChatThread {
   id: string
   title: string
@@ -200,6 +264,27 @@ export async function sendMessage(
 ): Promise<ChatMessage> {
   const { data, error } = await supabase.functions.invoke('chat', { body: input, signal })
   if (error) throw await invokeError(error)
+  return readReply(data, (event) => {
+    if (event.type === 'delta') onText(event.text)
+    else return event.message
+  })
+}
+
+/** Một việc của trợ lý ở trang Luyện Task. Máy chủ không lưu gì, bấm Dừng thì bỏ luôn. */
+export async function askCoach(coach: CoachRequest, signal: AbortSignal): Promise<CoachReply> {
+  const { data, error } = await supabase.functions.invoke('chat', { body: { coach }, signal })
+  if (error) {
+    const e = await invokeError(error)
+    // Hàm chat bản cũ không biết "coach", coi như tin nhắn thiếu dữ liệu
+    throw e.code === 'bad_request' ? new ChatError('outdated') : e
+  }
+  return readReply(data, (event) => (event.type === 'done' ? event.coach : undefined))
+}
+
+type ReplyEvent = { type: 'delta'; text: string } | { type: 'done'; message?: ChatMessage; coach?: CoachReply }
+
+/** Đọc các sự kiện của hàm chat tới khi onEvent trả về kết quả */
+async function readReply<T>(data: unknown, onEvent: (event: ReplyEvent) => T | undefined): Promise<T> {
   const stream = (data as Response).body
   if (!stream) throw new ChatError('server')
 
@@ -216,14 +301,11 @@ export async function sendMessage(
       buffer = events.pop() ?? ''
       for (const raw of events) {
         if (!raw.startsWith('data: ')) continue
-        const event = JSON.parse(raw.slice(6)) as
-          | { type: 'delta'; text: string }
-          | { type: 'done'; message: ChatMessage }
-          | { type: 'error'; error: string }
-        if (event.type === 'done') return event.message
+        const event = JSON.parse(raw.slice(6)) as ReplyEvent | { type: 'error'; error: string }
         if (event.type === 'error') throw new ChatError(event.error)
+        const result = onEvent(event)
+        if (result !== undefined) return result
         started = true
-        onText(event.text)
       }
     }
   } catch (e) {

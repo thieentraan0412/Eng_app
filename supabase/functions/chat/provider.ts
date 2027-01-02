@@ -23,7 +23,8 @@ export const forSentences = (p: Provider, count: number): Provider => {
 
 export interface ChatTurn {
   role: 'system' | 'user' | 'assistant'
-  content: string
+  /** Mảng khi gửi kèm ảnh (data URL), chỉ Gemini nhận */
+  content: string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[]
 }
 
 export interface Timeouts {

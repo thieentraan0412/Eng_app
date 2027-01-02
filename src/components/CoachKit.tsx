@@ -1,8 +1,9 @@
 // Thành phần dùng chung của hai trang luyện viết: Luyện Task 1 và Luyện Task 2.
 // Cùng bố cục: danh sách bài → trang làm bài (đề bên trái, một trang giấy trắng bên phải), tự lưu lên cloud.
-// Trang giấy không có câu khung hay gợi ý nào; tài liệu tra cứu chỉ hiện khi bấm nút Tài liệu, nằm dưới đề.
+// Trang giấy không có câu khung hay gợi ý nào: tài liệu tra cứu chỉ hiện khi bấm nút Tài liệu (nằm dưới đề), gợi ý
+// của AI chỉ hiện khi bấm nút Trợ lý AI (cột bên phải, components/CoachAi.tsx).
 // Class CSS nằm ở styles/mindmap.css (mt-*) và styles/task2coach.css (tc-*).
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import Icon from './Icon'
 import EnglishTextarea from './EnglishTextarea'
 import type { PageKey } from '../pages/pages'
@@ -100,6 +101,15 @@ export function useAutosave<S, R>(st: S, persist: (s: S) => Promise<R>, onSaved:
 }
 
 // ------------------------------------------------------------------ Khung trang làm bài
+/** Một tab của khung Tài liệu. */
+export interface DocTab {
+  id: string
+  label: string
+  /** Mục đang xem trong tab; đổi mục thì tab cuộn về đầu. */
+  view: string
+  body: ReactNode
+}
+
 const SPLIT_KEY = 'coach_split'
 const SPLIT = { min: 26, max: 60, base: 40 } // bề rộng cột đề, % của khung
 const clampSplit = (n: number) => Math.min(SPLIT.max, Math.max(SPLIT.min, n))
@@ -123,7 +133,8 @@ export function CoachDesk({
   onRetry,
   brief,
   docs,
-  docsKey = '',
+  docsAsk,
+  aside,
   children,
 }: {
   onBack: () => void
@@ -132,12 +143,15 @@ export function CoachDesk({
   saveErr: string
   onRetry: () => void
   brief: ReactNode
-  docs: ReactNode
-  /** Đổi khóa = tài liệu sang mục khác: khung tài liệu cuộn về đầu. */
-  docsKey?: string
+  docs: DocTab[]
+  /** Mở khung Tài liệu ở một tab từ chỗ khác trong trang; mỗi lần xin là một đối tượng mới. */
+  docsAsk?: { tab: string } | null
+  /** Cột Trợ lý AI bên phải trang giấy. Không có = không hiện nút. */
+  aside?: { open: boolean; onToggle: () => void; body: ReactNode }
   children: ReactNode
 }) {
   const [docsOpen, setDocsOpen] = useState(false) // mỗi lần vào bài đều đóng, không nhớ
+  const [tabId, setTabId] = useState(docs[0].id)
   const [split, setSplit] = useState(loadSplit)
   const desk = useRef<HTMLDivElement>(null)
   const docsBtn = useRef<HTMLButtonElement>(null)
@@ -151,10 +165,18 @@ export function CoachDesk({
     }
   }, [split])
 
-  // Mở tài liệu hoặc sang mục khác: đưa con trỏ vào khung tài liệu để cuộn / đọc tiếp bằng bàn phím
+  // Mở tài liệu hoặc sang mục khác: đưa con trỏ vào khung tài liệu để cuộn / đọc tiếp bằng bàn phím.
+  // Chỉ đổi tab thì con trỏ ở lại nút tab.
+  const views = docs.map((d) => d.view).join('|')
   useEffect(() => {
     if (docsOpen) docsBody.current?.focus({ preventScroll: true })
-  }, [docsOpen, docsKey])
+  }, [docsOpen, views])
+
+  useEffect(() => {
+    if (!docsAsk) return
+    setTabId(docsAsk.tab)
+    setDocsOpen(true)
+  }, [docsAsk])
 
   const closeDocs = () => {
     setDocsOpen(false)
@@ -206,53 +228,74 @@ export function CoachDesk({
             <Icon name="book" />
             Tài liệu
           </button>
+          {aside && (
+            <button type="button" className={aside.open ? 'mt-btn is-on' : 'mt-btn'} aria-expanded={aside.open} aria-controls="tc-ai" onClick={aside.onToggle}>
+              <Icon name="sparkle" />
+              Trợ lý AI
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="tc-desk" ref={desk} style={{ '--tc-left': `${split}%` } as CSSProperties}>
-        <div className={docsOpen ? 'tc-left has-docs' : 'tc-left'}>
-          <section className="tc-brief" aria-labelledby="tc-brief-h">
-            <h2 id="tc-brief-h">Đề bài</h2>
-            {brief}
-          </section>
-          {docsOpen && (
-            <section
-              id="tc-docs"
-              className="tc-docs"
-              aria-labelledby="tc-docs-h"
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') closeDocs()
-              }}
-            >
-              <header>
-                <h2 id="tc-docs-h">Tài liệu</h2>
-                <button type="button" className="mt-mini" onClick={closeDocs}>
-                  <Icon name="x" />
-                  Đóng
-                </button>
-              </header>
-              <div key={docsKey} ref={docsBody} className="tc-docsbody" tabIndex={-1}>
-                {docs}
-              </div>
+      <div className={aside?.open ? 'tc-work has-ai' : 'tc-work'}>
+        <div className="tc-desk" ref={desk} style={{ '--tc-left': `${split}%` } as CSSProperties}>
+          <div className={docsOpen ? 'tc-left has-docs' : 'tc-left'}>
+            <section className="tc-brief" aria-labelledby="tc-brief-h">
+              <h2 id="tc-brief-h">Đề bài</h2>
+              {brief}
             </section>
-          )}
+            {docsOpen && (
+              <section
+                id="tc-docs"
+                className="tc-docs"
+                aria-labelledby="tc-docs-h"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') closeDocs()
+                }}
+              >
+                <header>
+                  <h2 id="tc-docs-h" className="mt-sr">
+                    Tài liệu
+                  </h2>
+                  <div className="tc-doctabs" role="group" aria-label="Loại tài liệu">
+                    {docs.map((d) => (
+                      <button type="button" key={d.id} aria-pressed={d.id === tabId} onClick={() => setTabId(d.id)}>
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button type="button" className="mt-mini" onClick={closeDocs}>
+                    <Icon name="x" />
+                    Đóng
+                  </button>
+                </header>
+                {/* Tab kia chỉ ẩn đi, quay lại vẫn đúng chỗ đang đọc */}
+                {docs.map((d) => (
+                  <div key={`${d.id}:${d.view}`} ref={d.id === tabId ? docsBody : undefined} className="tc-docsbody" tabIndex={-1} hidden={d.id !== tabId}>
+                    {d.body}
+                  </div>
+                ))}
+              </section>
+            )}
+          </div>
+          <div
+            className="tc-split"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Độ rộng cột đề bài"
+            aria-valuemin={SPLIT.min}
+            aria-valuemax={SPLIT.max}
+            aria-valuenow={Math.round(split)}
+            tabIndex={0}
+            title="Kéo để đổi độ rộng, nhấp đúp để về mặc định"
+            onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+            onPointerMove={onDrag}
+            onKeyDown={onSplitKey}
+            onDoubleClick={() => setSplit(SPLIT.base)}
+          />
+          {children}
         </div>
-        <div
-          className="tc-split"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Độ rộng cột đề bài"
-          aria-valuemin={SPLIT.min}
-          aria-valuemax={SPLIT.max}
-          aria-valuenow={Math.round(split)}
-          tabIndex={0}
-          title="Kéo để đổi độ rộng, nhấp đúp để về mặc định"
-          onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-          onPointerMove={onDrag}
-          onKeyDown={onSplitKey}
-          onDoubleClick={() => setSplit(SPLIT.base)}
-        />
-        {children}
+        {aside?.open && aside.body}
       </div>
     </div>
   )
@@ -265,6 +308,7 @@ export function Paper({
   prompt,
   value,
   min,
+  sheetRef,
   onChange,
   onNavigate,
 }: {
@@ -272,6 +316,8 @@ export function Paper({
   prompt: string
   value: string
   min: number
+  /** Ô viết, để Trợ lý AI chèn chữ vào đúng chỗ con trỏ. */
+  sheetRef: RefObject<HTMLTextAreaElement>
   onChange: (v: string) => void
   onNavigate?: (p: PageKey) => void
 }) {
@@ -280,6 +326,12 @@ export function Paper({
   const [err, setErr] = useState('')
   const [viWarn, setViWarn] = useState<'none' | 'show' | 'hidden'>('none') // đã ẩn thì thôi báo tới khi mở lại bài
   const empty = !has(value)
+
+  // Con trỏ bắt đầu ở cuối bài: viết tiếp, hay chèn gợi ý khi chưa bấm vào giấy, đều nối vào cuối
+  useEffect(() => {
+    const el = sheetRef.current
+    el?.setSelectionRange(el.value.length, el.value.length)
+  }, [sheetRef])
 
   const copy = async () => {
     try {
@@ -315,6 +367,7 @@ export function Paper({
   return (
     <section className="tc-paper" aria-label="Bài viết">
       <EnglishTextarea
+        inputRef={sheetRef}
         className="tc-sheet"
         lang="en"
         value={value}

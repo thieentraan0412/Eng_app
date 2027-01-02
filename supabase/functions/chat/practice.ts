@@ -63,10 +63,10 @@ export type PracticeReply =
   | { kind: 'review'; results: Result[]; structures: Structure[]; tasks: Task[]; nextOptional: true }
 export type Practice = PracticeRequest | PracticeReply
 
-type Raw = Record<string, unknown>
-const obj = (v: unknown): Raw => (v && typeof v === 'object' ? (v as Raw) : {})
-const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.map(obj) : [])
-const text = (v: unknown, max: number) =>
+export type Raw = Record<string, unknown>
+export const obj = (v: unknown): Raw => (v && typeof v === 'object' ? (v as Raw) : {})
+export const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.map(obj) : [])
+export const text = (v: unknown, max: number) =>
   typeof v === 'string' ? v.replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim().slice(0, max) : ''
 
 const MAX_HINTS = 12 // AI ghi mọi cụm của câu (dài nhất 22 từ); mức này chỉ để chặn AI viết tràn
@@ -309,9 +309,9 @@ ${p.answers.map((_, i) => `"cau${i + 1}": ${SAMPLE},`).join('\n')}
 // Mỗi câu một khóa riêng (cau1, cau2): dùng mảng thì Gemini hay đóng ngoặc sớm sau câu đầu
 const SAMPLE = '{"compare":[{"vi":"Tập thể dục đều đặn","en":"Regular exercise","same":true},{"vi":"khỏe mạnh","en":"healthy","same":true}],"score":7,"comment":"một câu nhận xét chung","fixes":[{"from":"helps people staying","to":"helps people stay","why":"sau help sb là động từ nguyên mẫu"}],"good":[{"text":"Regular exercise","why":"cụm tự nhiên"}],"corrected":"Regular exercise helps people stay healthy.","better":"Regular exercise helps people of all ages stay physically healthy.","betterNotes":[{"text":"people of all ages","why":"làm ý cụ thể hơn"}]}'
 
-const str = { type: 'string' }
-const arr = (items: unknown) => ({ type: 'array', items })
-const shape = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties) })
+export const str = { type: 'string' }
+export const arr = (items: unknown) => ({ type: 'array', items })
+export const shape = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties) })
 const NOTES = arr(shape({ text: str, why: str }))
 const GRADED = shape({
   compare: arr(shape({ vi: str, en: str, same: { type: 'boolean' } })), score: { type: 'number' }, comment: str,

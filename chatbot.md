@@ -28,7 +28,7 @@ Một chatbox nhắn tin hỗ trợ học tiếng Anh. Trong cùng một khung c
 
 Bot tự hiểu yêu cầu từ nội dung tin nhắn. Phần giải thích bằng tiếng Việt, ví dụ bằng tiếng Anh.
 
-**Không làm:** giọng nói, gửi ảnh hoặc file, nút hỏi trợ lý ở các trang khác, tự ghi vào sổ lỗi ngữ pháp, chấm band IELTS, chủ đề ngoài tiếng Anh.
+**Không làm:** giọng nói, gửi ảnh hoặc file trong khung chat, tự ghi vào sổ lỗi ngữ pháp, chấm band IELTS, chủ đề ngoài tiếng Anh.
 
 ## 3. Chọn API miễn phí
 
@@ -348,6 +348,32 @@ Thẻ này chỉ để xem, không giới hạn số tin. Tài khoản không c�
 - [ ] **(Bạn)** Chạy lại `supabase/chatbot.sql` trong SQL Editor
 - [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard
 - [ ] **(Bạn)** Nhắn Trợ lý một tin rồi mở Thống kê, thấy thẻ có số
+
+### Bước 4d. Trợ lý AI trong Luyện Task 1, Luyện Task 2
+
+Nút **Trợ lý AI** ở trang làm bài mở cột thứ ba bên phải trang giấy (02/01/2027), mở cùng lúc với Tài liệu được. Dùng chung hàm `chat`, khóa Groq/Gemini, quyền `chat_access` và bảng `ai_usage` với mục Trợ lý, nên lượt gọi cũng hiện ở trang Thống kê. Không cần sửa database.
+
+| Tab | AI làm gì | Lấy từ tài liệu |
+|---|---|---|
+| Hướng (Task 2) | Chọn hướng hợp đề cho từng thân bài, kèm ý và chuỗi nguyên nhân kết quả | 12 hướng trong `DATA/Guild_gpt_english.md` |
+| Số liệu (Task 1) | Đọc số từ ảnh đề, người học sửa lại được; rồi gợi ý mỗi đoạn nên viết gì | Các phần bài của từng dạng biểu đồ |
+| Khung | Lên ý cho từng câu của khung; viết 2 câu mẫu cho câu đang làm | Khung bài của từng dạng đề |
+| Từ vựng | Chọn từ và cụm từ cho đề, lưu được vào bộ từ | Từ vựng theo 20 chủ đề (`src/data/topicVocab.ts`) |
+| Viết | Gợi ý câu kế tiếp, sửa đoạn đã viết, viết cả bài mẫu | Khung bài |
+
+App gửi `{coach: {kind, task, prompt, …}}`, `kind` là `chart`, `ideas`, `plan`, `line`, `vocab`, `next`, `fix` hoặc `essay`. Máy chủ trả SSE `done` kèm `coach`, hoặc `error`: `busy`, `no_vision` (thiếu `GEMINI_API_KEY` nên không đọc được ảnh), `no_image`. Máy chủ không lưu gì; kết quả nằm trong bài viết, ở `data.ai`.
+
+- Groq trước, Gemini dự phòng. Riêng đọc ảnh chỉ dùng Gemini vì model Groq đang dùng không nhận ảnh.
+- Mỗi lúc chỉ chạy một việc, để Groq không hết 8.000 token/phút.
+- Máy chủ bỏ câu trả lời sai khuôn, câu mẫu còn chỗ trống hoặc lẫn tiếng Việt, rồi tự gọi lại.
+- AI chỉ ghi vào trang giấy khi bấm **Chèn** hoặc **Thay vào bài**; Ctrl+Z hoàn tác được.
+- Đổi đề, đổi khung hoặc thay ảnh biểu đồ thì app báo gợi ý đã cũ hoặc bỏ phần không còn khớp.
+
+Mã nguồn: `supabase/functions/chat/coach.ts`, `src/services/coachAi.ts`, `src/components/CoachAi.tsx`, `src/styles/coachai.css`.
+
+- [x] Edge Function và giao diện, thử với AI giả lập (`handler.test.mjs`)
+- [ ] **(Bạn)** Dán lại `supabase/chat-dashboard.js` lên Dashboard. Chưa dán thì cột này báo "Hàm chat trên Supabase là bản cũ"
+- [ ] Thử với AI thật: máy này không có khóa Groq/Gemini
 
 ### Bước 5. Kiểm thử
 

@@ -45,9 +45,18 @@ export interface ChatDb {
   saveStudy(threadId: string, userId: string, title: string, study: unknown): Promise<void>
   /** Ghi một lần gọi AI để trang Thống kê tính lượt còn lại. */
   saveAiCall(row: AiCallRow): Promise<void>
+  /** Ảnh đề Task 1 dạng data URL. null = không có ảnh này, hoặc ảnh của người khác. */
+  chartImage(path: string, userId: string): Promise<string | null>
 }
 
 const COLUMNS = 'id, role, content, data, created_at'
+const IMAGE_BUCKET = 'task1-images' // supabase/task1_images.sql: thư mục đầu của đường dẫn là id chủ ảnh
+
+function toBase64(bytes: Uint8Array): string {
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 32_768) out += String.fromCharCode(...bytes.subarray(i, i + 32_768))
+  return btoa(out)
+}
 
 export function supabaseDb(client: SupabaseClient): ChatDb {
   const check = (error: { code?: string; message: string } | null) => {
@@ -126,6 +135,12 @@ export function supabaseDb(client: SupabaseClient): ChatDb {
     async saveAiCall(row) {
       const { error } = await client.from('ai_usage').insert(row)
       check(error)
+    },
+    async chartImage(path, userId) {
+      if (!path.startsWith(`${userId}/`) || path.split('/').includes('..')) return null
+      const { data, error } = await client.storage.from(IMAGE_BUCKET).download(path)
+      if (error || !data) return null
+      return `data:${data.type || 'image/png'};base64,${toBase64(new Uint8Array(await data.arrayBuffer()))}`
     },
   }
 }

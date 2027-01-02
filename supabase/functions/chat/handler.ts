@@ -4,9 +4,11 @@
 //   "Thử lại" = gửi lại đúng ba giá trị cũ: không tạo tin trùng, và nếu câu trả lời
 //   đã có sẵn (mất mạng đúng lúc nhận) thì trả lại luôn, không gọi AI lần nữa.
 // Lưu buổi học từ vựng: POST {threadId, study, title}, không gọi AI, trả về {ok: true}.
+// Trợ lý ở trang Luyện Task: POST {coach}, không thuộc cuộc trò chuyện nào và không lưu gì (coach.ts).
 // Trả về: lỗi trước khi trả lời là JSON {error}; còn lại là SSE gồm các sự kiện
-//   {type:'delta', text} · {type:'done', message} · {type:'error', error}
+//   {type:'delta', text} · {type:'done', message} (hoặc {type:'done', coach}) · {type:'error', error}
 // Nhật ký không bao giờ ghi nội dung chat.
+import { type CoachReply, type CoachRequest, coachInput, coachPrompt, forCoach, MAX_TEXT, parseCoach, parseReply } from './coach.ts'
 import type { ChatDb, MessageData, MessageRow } from './db.ts'
 import {
   buildReply, MAX_ANSWERS, newSentencePrompt, parsePart, parsePractice, type Part, type Past, pastOf, type PracticeRequest,
@@ -70,6 +72,13 @@ export async function handleChat(req: Request, deps: Deps): Promise<Response> {
       await deps.db.saveStudy(threadId, userId, title, body.study)
       return new Response('{"ok":true}', { headers: { ...headers, 'content-type': 'application/json' } })
     }
+    if (body?.coach != null) {
+      if (typeof body.coach.text === 'string' && body.coach.text.length > MAX_TEXT) return fail(413, 'too_long')
+      const asked = parseCoach(body.coach)
+      if (!asked) return fail(400, 'bad_request')
+      if (!deps.providers.length) return fail(500, 'server')
+      return sse(headers, deps, (send, signal) => answerCoach(asked, userId, deps, send, signal))
+    }
     const message = typeof body?.message === 'string' ? body.message.trim() : ''
     if (!UUID.test(threadId) || !UUID.test(messageId) || !message) return fail(400, 'bad_request')
     const asked = body.practice == null ? undefined : parsePractice(body.practice)
@@ -118,6 +127,7 @@ export async function handleChat(req: Request, deps: Deps): Promise<Response> {
 type Event =
   | { type: 'delta'; text: string }
   | { type: 'done'; message: MessageRow }
+  | { type: 'done'; coach: CoachReply }
   | { type: 'error'; error: string }
 
 function sse(
@@ -151,6 +161,13 @@ function sse(
   })
 }
 
+/** Việc cần câu trả lời đúng khuôn. kind: tên trong nhật ký, bad: mã lỗi ghi khi sai khuôn */
+interface Job<T> {
+  kind: string
+  parse: (full: string, finish: string) => T | null
+  bad: string
+}
+
 /** Gọi AI một lần, luôn ghi nhật ký và hạn mức. parse trả null nghĩa là câu trả lời không dùng được. */
 async function callAi<T>(
   p: Provider,
@@ -159,7 +176,7 @@ async function callAi<T>(
   signal: AbortSignal,
   opts: {
     onText?: (full: string) => void
-    practice?: { kind: PracticeRequest['kind']; parse: (full: string, finish: string) => T | null; bad: string }
+    job?: Job<T>
   },
 ) {
   const started = Date.now()
@@ -180,9 +197,9 @@ async function callAi<T>(
     tokens = result.tokens
     if (!finish) error = 'interrupted'
     else if (!visibleText(full, true).trim()) error = 'empty'
-    else if (opts.practice) {
-      value = opts.practice.parse(full, finish)
-      if (value === null) error = opts.practice.bad
+    else if (opts.job) {
+      value = opts.job.parse(full, finish)
+      if (value === null) error = opts.job.bad
     }
   } catch (e) {
     error = e instanceof ProviderError ? e.code : 'unknown'
@@ -193,7 +210,7 @@ async function callAi<T>(
   deps.log({
     event: 'answer', provider: p.name, model: p.model, error, finish, tokens,
     firstMs, totalMs: Date.now() - started, vocab: vocab.status,
-    ...(opts.practice ? { practice: opts.practice.kind } : {}),
+    ...(opts.job ? { job: opts.job.kind } : {}),
   })
   // Ghi ngầm: chưa chạy SQL hay database lỗi thì vẫn phải trả lời bình thường
   deps.waitUntil(deps.db.saveAiCall({
@@ -273,22 +290,52 @@ async function runJob(job: PracticeRequest, past: Past, deps: Deps, signal: Abor
   const turns: ChatTurn[] = grading
     ? [{ role: 'system', content: reviewPrompt(job, past) }, { role: 'user', content: reviewInput(job.answers) }]
     : [{ role: 'system', content: newSentencePrompt(job.seeds, past) }, { role: 'user', content: 'Cho tôi câu tiếng Việt.' }]
-  const last = deps.providers[deps.providers.length - 1]
   // Chấm từ 3 câu, hoặc ra trên 10 câu: Groq (8.000 token/phút) hay bị cắt giữa chừng, nên để Gemini làm trước
   const first = count > (grading ? 2 : 10) ? [...deps.providers].reverse() : deps.providers
-  for (const [i, p] of [...first, last, last].entries()) {
-    const again = i - deps.providers.length + 1 // lần gọi lại thứ mấy, càng về sau nghỉ càng lâu
+  return askUntilValid(first, (p) => (grading ? forGrading(p, count, reviewSchema(job)) : forSentences(p, count)), turns, deps, signal, {
+    kind: job.kind,
+    // Đề bị cắt vì quá dài: câu cuối có thể dở dang. Bài chấm bị cắt thì JSON đã hỏng sẵn.
+    parse: (full, finish) => (!grading && finish === 'length' ? null : parsePart(full, job)),
+    bad: grading ? 'bad_json' : 'missing_sentence',
+  })
+}
+
+/**
+ * Hỏi lần lượt từng AI tới khi có câu trả lời đúng khuôn; hết lượt thì gọi lại Gemini (đứng cuối danh sách của
+ * deps) hai lần. null = mọi AI đều lỗi, hoặc người dùng bấm Dừng.
+ */
+async function askUntilValid<T>(
+  order: Provider[],
+  setup: (p: Provider) => Provider,
+  turns: ChatTurn[],
+  deps: Deps,
+  signal: AbortSignal,
+  job: Job<T>,
+): Promise<T | null> {
+  const last = deps.providers[deps.providers.length - 1]
+  for (const [i, p] of [...order, last, last].entries()) {
+    const again = i - order.length + 1 // lần gọi lại thứ mấy, càng về sau nghỉ càng lâu
     if (again > 0) await new Promise((r) => setTimeout(r, deps.retryDelay * again))
     if (signal.aborted) return null
-    const { value } = await callAi(grading ? forGrading(p, count, reviewSchema(job)) : forSentences(p, count), turns, deps, signal, {
-      practice: {
-        kind: job.kind,
-        // Đề bị cắt vì quá dài: câu cuối có thể dở dang. Bài chấm bị cắt thì JSON đã hỏng sẵn.
-        parse: (full, finish) => (!grading && finish === 'length' ? null : parsePart(full, job)),
-        bad: grading ? 'bad_json' : 'missing_sentence',
-      },
-    })
+    const { value } = await callAi(setup(p), turns, deps, signal, { job })
     if (value) return value
   }
   return null
+}
+
+/** Trợ lý ở trang Luyện Task: trả về một lần khi đã đủ khuôn, không lưu vào database */
+async function answerCoach(r: CoachRequest, userId: string, deps: Deps, send: (e: Event) => void, signal: AbortSignal): Promise<void> {
+  const turns: ChatTurn[] = [{ role: 'system', content: coachPrompt(r) }, { role: 'user', content: coachInput(r) }]
+  let order = deps.providers
+  if (r.kind === 'chart') {
+    order = order.filter((p) => p.name === 'gemini') // model của Groq không xem được ảnh
+    if (!order.length) return send({ type: 'error', error: 'no_vision' })
+    const url = await deps.db.chartImage(r.image, userId)
+    if (!url) return send({ type: 'error', error: 'no_image' })
+    turns[1].content = [{ type: 'text', text: coachInput(r) }, { type: 'image_url', image_url: { url } }]
+  }
+  const coach = await askUntilValid(order, (p) => forCoach(p, r), turns, deps, signal, {
+    kind: `coach_${r.kind}`, parse: (full) => parseReply(full, r), bad: 'bad_json',
+  })
+  send(coach ? { type: 'done', coach } : { type: 'error', error: 'busy' })
 }

@@ -2,8 +2,8 @@
 // Nguồn: DATA/compare.md (Structure 2 Compare) · DATA/trendandcompare.md (Linearthinking: Graph with Trend).
 // Câu khung, mẫu theo tình huống và bảng công thức chép theo hai file đó. Phần guide (gợi ý ô viết),
 // cách chia câu trong outline và mục "Bài mẫu (bổ sung)" của dạng Compare là phần bổ sung như ghi trong file.
-// Trang chỉ hiện phần guide (nút Tài liệu). Phần parts (câu khung từng câu) không hiện nữa: chỉ còn lấy màu hai
-// thân bài và số câu để ghép bài lưu theo bản cũ.
+// Nút Tài liệu hiện phần guide. Phần parts (câu khung từng câu) là khung của cột Trợ lý AI, ngoài ra dùng để lấy màu
+// hai thân bài và số câu khi ghép bài lưu theo bản cũ.
 import type { Seg, Tone } from './task2Outlines'
 
 export type T1TypeId = 'compare' | 'trend'

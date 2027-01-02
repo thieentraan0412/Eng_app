@@ -63,6 +63,7 @@ function setup(script) {
       else messages.push({ id: thread, thread, user, role: 'assistant', content, data: { study }, created_at: ++clock })
     },
     saveAiCall: async (row) => { aiCalls.push(row) },
+    chartImage: async (path, u) => (path.startsWith(`${u}/`) ? 'data:image/png;base64,QUJD' : null),
   }
   const mock = ai(script)
   const deps = {
@@ -675,4 +676,111 @@ test('tách từ vựng: các kiểu AI hay viết', () => {
     prev = v
   }
   assert.equal(prev.trim(), 'Chào\nvocabulary là từ vựng\n- ý một')
+})
+
+// ---------- Trợ lý ở trang Luyện Task (coach.ts) ----------
+const LINES = [
+  { no: 1, part: 'Mở bài', role: 'Paraphrase đề', frame: 'It is sometimes believed that S + V.', guide: 'Viết lại đề.' },
+  { no: 2, part: 'Mở bài', role: 'Thesis', frame: 'This essay totally agrees…', guide: 'Nêu quan điểm.' },
+  { no: 3, part: 'Thân bài 1', role: 'Câu chủ đề', frame: 'The first argument…', guide: 'Lý do 1.', idea: 'Quảng cáo làm trẻ ăn nhiều đồ ngọt' },
+]
+const DIRS = [{ id: 'dir.government', name: 'Chính phủ', hint: 'Nên làm gì?' }, { id: 'dir.health', name: 'Sức khỏe', hint: 'Ảnh hưởng gì?' }, { id: 'dir.family', name: 'Gia đình', hint: '?' }]
+const coachOf = (kind, extra = {}) => ({ kind, task: 2, prompt: 'Junk food ads should be banned.', type: 'Đồng ý / Không đồng ý', lines: LINES, directions: DIRS, ...extra })
+const OPT = { en: 'Junk food adverts should be banned.', vi: 'Nên cấm.', use: 'ban sth' }
+const POINT = { vi: 'Đánh thuế', en: 'A tax would raise prices.' }
+const GOOD = {
+  ideas: { ideas: [{ id: 'dir.health', body: 1, why: 'Hợp', points: [POINT, POINT], chain: 'a → b' }, { id: 'dir.government', body: 2, why: 'Hợp', points: [POINT], chain: '' }] },
+  plan: { cau1: 'Ý 1', cau2: 'Ý 2', cau3: 'Ý 3' },
+  line: { options: [OPT, OPT] },
+  next: { no: 3, options: [OPT, OPT, OPT] },
+  vocab: { words: ['curb', 'obesity', 'advert', 'ban', 'diet'].map((word) => ({ word, pos: 'n', meaning: 'nghĩa', use: `${word} sth`, example: 'An example.', vi: 'Ví dụ.' })) },
+  fix: { fixes: [{ from: 'childs', to: 'children', why: 'số nhiều' }], comment: 'Khá', corrected: 'Children eat more.', better: 'Children consume more.', notes: [{ text: 'consume', why: 'trang trọng hơn' }] },
+  essay: { doan1: { en: 'Intro.', vi: 'Mở.' }, doan2: { en: 'Body.', vi: 'Thân.' } },
+}
+const EXTRA = { line: { no: 3 }, fix: { text: 'Childs eat more.' } }
+
+test('luyện task: mỗi việc đều ra đúng khuôn từ Groq, không lưu gì vào cuộc trò chuyện', async () => {
+  await Promise.all(Object.entries(GOOD).map(async ([kind, reply]) => {
+    const s = setup({ groq: ['Đây là kết quả:\n', JSON.stringify(reply)] })
+    const ev = await s.events(await s.raw({ coach: coachOf(kind, EXTRA[kind]) }))
+    assert.deepEqual(ev.map((e) => e.type), ['done'], kind)
+    assert.equal(ev[0].coach.kind, kind)
+    assert.equal(s.messages.length + s.threads.size, 0)
+    assert.deepEqual(s.calls.map((c) => c.name), ['groq'])
+    await Promise.all(s.work)
+    assert.equal(s.aiCalls.length, 1) // vẫn tính vào lượt còn lại ở trang Thống kê
+    assert.equal(s.logs.at(-1).job, `coach_${kind}`)
+    assert.ok(!JSON.stringify(s.logs).includes('Junk food'))
+  }))
+})
+
+test('luyện task: AI trả sai khuôn thì sang Gemini, có ép khuôn JSON', async () => {
+  const bad = {
+    ideas: { ideas: [{ ...GOOD.ideas.ideas[0], id: 'dir.la' }, GOOD.ideas.ideas[0]] }, // hướng không có trong tài liệu
+    plan: { cau1: 'Ý 1', cau2: 'Ý 2' }, // thiếu câu 3
+    line: { options: [{ ...OPT, en: 'Ads for [N] should be banned.' }] }, // còn chỗ trống
+    next: { no: 3, options: [{ ...OPT, en: 'Nên cấm quảng cáo đồ ăn vặt.' }] }, // tiếng Việt
+    vocab: { words: GOOD.vocab.words.slice(0, 2) },
+    fix: { ...GOOD.fix, corrected: '' }, // có lỗi mà không có bản đã sửa
+    essay: { doan1: GOOD.essay.doan1 }, // thiếu một đoạn
+  }
+  await Promise.all(Object.entries(bad).map(async ([kind, reply]) => {
+    const s = setup({ groq: [JSON.stringify(reply)], gemini: [JSON.stringify(GOOD[kind])] })
+    const ev = await s.events(await s.raw({ coach: coachOf(kind, EXTRA[kind]) }))
+    assert.equal(ev.at(-1).coach?.kind, kind, kind)
+    assert.deepEqual(s.calls.map((c) => c.name), ['groq', 'gemini'], kind)
+    assert.equal(s.calls[0].body.response_format, undefined)
+    assert.equal(s.calls[1].body.response_format.type, 'json_schema')
+  }))
+})
+
+test('luyện task: cả hai AI lỗi thì gọi lại Gemini hai lần rồi báo bận', async () => {
+  const s = setup({ groq: 429, gemini: 503 })
+  const ev = await s.events(await s.raw({ coach: coachOf('plan') }))
+  assert.deepEqual(ev, [{ type: 'error', error: 'busy' }])
+  assert.deepEqual(s.calls.map((c) => c.name), ['groq', 'gemini', 'gemini', 'gemini'])
+})
+
+test('luyện task: đọc ảnh chỉ gọi Gemini, ảnh của người khác thì từ chối', async () => {
+  const chart = { question: 'The chart shows…', unit: 'Biểu đồ cột, %', rows: ['Bus: 2005 ~4.5', 'Train: 2005 2'] }
+  const s = setup({ groq: ['x'], gemini: [JSON.stringify(chart)] })
+  const ev = await s.events(await s.raw({ coach: { kind: 'chart', task: 1, image: 'A/bai1/a.png' } }))
+  assert.equal(ev[0].coach.data, 'Biểu đồ cột, %\nBus: 2005 ~4.5\nTrain: 2005 2')
+  assert.deepEqual(s.calls.map((c) => c.name), ['gemini'])
+  assert.equal(s.calls[0].body.messages[1].content[1].image_url.url, 'data:image/png;base64,QUJD')
+  const other = await s.events(await s.raw({ coach: { kind: 'chart', task: 1, image: 'B/bai1/a.png' } }))
+  assert.deepEqual(other, [{ type: 'error', error: 'no_image' }])
+  const noKey = setup({ groq: ['x'] })
+  noKey.deps.providers = noKey.deps.providers.filter((p) => p.name === 'groq')
+  assert.deepEqual(await noKey.events(await noKey.raw({ coach: { kind: 'chart', task: 1, image: 'A/a.png' } })), [{ type: 'error', error: 'no_vision' }])
+  assert.equal(noKey.calls.length, 0)
+})
+
+test('luyện task: thiếu dữ liệu hoặc không có quyền thì từ chối, không gọi AI', async () => {
+  const s = setup({ groq: ['x'] })
+  const status = async (coach, token) => (await s.raw({ coach }, token)).status
+  assert.equal(await status(coachOf('plan'), 'tokB'), 403)
+  assert.equal(await status(coachOf('plan', { prompt: ' ' })), 400)
+  assert.equal(await status(coachOf('plan', { lines: [] })), 400)
+  assert.equal(await status(coachOf('line', { no: 9 })), 400)
+  assert.equal(await status(coachOf('plan', { task: 1 })), 400) // Task 1 chưa có số liệu
+  assert.equal(await status(coachOf('chart', { image: 'A/a.png' })), 400) // Task 2 không có biểu đồ
+  assert.equal(await status(coachOf('la')), 400)
+  assert.equal(await status(coachOf('fix')), 400)
+  assert.equal(await status(coachOf('fix', { text: 'a'.repeat(6001) })), 413)
+  assert.equal(s.calls.length, 0)
+})
+
+test('luyện task: mỗi lượt gọi Groq vừa hạn mức 8.000 token/phút', async () => {
+  // Ước lượng dư: tiếng Việt khoảng 2,5 ký tự một token
+  const many = Array.from({ length: 13 }, (_, i) => ({ no: i + 1, part: `Phần ${i >> 2}`, role: 'Câu chủ đề', frame: 'The first argument given to support my opinion is that S + V.', guide: 'Lý do thứ nhất ủng hộ quan điểm của bạn.', idea: 'Một ý tiếng Việt dài chừng hai mươi lăm từ cho câu này, nêu rõ đối tượng, hành động và kết quả.' }))
+  const dirs = Array.from({ length: 12 }, (_, i) => ({ id: `dir.${i}`, name: 'Chính phủ', hint: 'Chính phủ nên làm gì? Ban hành luật, tăng ngân sách' }))
+  const phrases = Array.from({ length: 80 }, () => 'Have access to education')
+  await Promise.all(Object.keys(GOOD).map(async (kind) => {
+    const s = setup({ groq: 429, gemini: 429 })
+    await s.events(await s.raw({ coach: coachOf(kind, { lines: many, directions: kind === 'plan' ? dirs.slice(0, 3) : dirs, phrases, essay: 'word '.repeat(300), text: 'word '.repeat(300), no: 3 }) }))
+    const { messages, max_tokens } = s.calls[0].body
+    const size = messages.map((m) => m.content).join('').length / 2.5 + max_tokens
+    assert.ok(size < 8000, `${kind}: ${Math.round(size)}`)
+  }))
 })
